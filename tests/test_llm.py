@@ -85,3 +85,16 @@ def test_full_context_window_logs_truncation_warning(caplog):
     )
     client_with(handler).chat(MESSAGES)
     assert "truncated" in caplog.text
+
+
+def test_json_mode_sets_format():
+    seen = {}
+
+    def handler(request):
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"message": {"content": "{}"}})
+
+    client_with(handler).chat(MESSAGES, json_mode=True)
+    assert seen["body"]["format"] == "json"
+    client_with(handler).chat(MESSAGES)
+    assert "format" not in seen["body"]
