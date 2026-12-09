@@ -54,8 +54,11 @@ class OllamaClient:
         # One Client reuses the TCP connection across calls (faster than httpx.post each time).
         self._client = httpx.Client(base_url=self._url, timeout=timeout, transport=transport)
 
-    def chat(self, messages: list[Message]) -> str:
+    def chat(self, messages: list[Message], json_mode: bool = False) -> str:
         """Return the model's reply to `messages`.
+
+        json_mode=True makes Ollama constrain the output to valid JSON
+        (used by the evaluation judge, whose verdict code must parse).
 
         Raises:
             LLMUnavailableError: server not running, unreachable or too slow.
@@ -67,6 +70,8 @@ class OllamaClient:
             "stream": False,  # one JSON reply instead of a token stream
             "options": self.options,
         }
+        if json_mode:
+            payload["format"] = "json"
 
         start = time.perf_counter()
         try:
