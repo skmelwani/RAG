@@ -57,6 +57,10 @@ class Settings:
     chunk_size: int  # max tokens per chunk
     chunk_overlap: int  # tokens shared between neighbouring chunks
     top_k: int  # how many chunks a search returns
+    retrieval_mode: str  # "dense", "bm25", "hybrid" (RRF) or "hybrid_rerank" (both lists + cross-encoder)
+    hybrid_candidates: int  # results each search contributes before fusion
+    rrf_k: int  # Reciprocal Rank Fusion constant (60 = value from the original paper)
+    reranker_model: str  # cross-encoder used by RETRIEVAL_MODE=hybrid_rerank
     min_score: float  # best chunk below this cosine similarity -> refuse without calling the LLM
     ollama_url: str  # base URL of the Ollama server
     llm_model: str  # Ollama model tag, e.g. "llama3.2:3b"
@@ -83,6 +87,10 @@ def get_settings() -> Settings:
         chunk_size=_int("CHUNK_SIZE", 256),
         chunk_overlap=_int("CHUNK_OVERLAP", 40),
         top_k=_int("TOP_K", 5),
+        retrieval_mode=os.getenv("RETRIEVAL_MODE", "hybrid_rerank"),
+        hybrid_candidates=_int("HYBRID_CANDIDATES", 20),
+        rrf_k=_int("RRF_K", 60),
+        reranker_model=os.getenv("RERANKER_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2"),
         min_score=_float("MIN_SCORE", 0.55),
         # rstrip("/") so "http://host:11434/" + "/api/chat" doesn't become "//api/chat".
         ollama_url=os.getenv("OLLAMA_URL", "http://localhost:11434").rstrip("/"),

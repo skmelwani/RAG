@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import numpy as np
 import pytest
 
 from generation.llm import LLMUnavailableError
@@ -23,19 +22,15 @@ def result(n: int, score: float = 0.8) -> SearchResult:
     )
 
 
-class FakeEmbedder:
-    def embed_query(self, query: str) -> np.ndarray:
-        return np.zeros(3, dtype=np.float32)
-
-
-class FakeStore:
+class FakeRetriever:
     def __init__(self, results: list[SearchResult]) -> None:
         self.results = results
+        self.last_query: str | None = None
         self.last_k: int | None = None
         self.last_where = None
 
-    def search(self, query_embedding, k, where=None):
-        self.last_k, self.last_where = k, where
+    def retrieve(self, query, k, where=None):
+        self.last_query, self.last_k, self.last_where = query, k, where
         return self.results[:k]
 
 
@@ -53,8 +48,8 @@ class FakeLLM:
 
 
 def make(results, reply="", min_score=0.5, error=None):
-    store, llm = FakeStore(results), FakeLLM(reply, error)
-    return RagPipeline(FakeEmbedder(), store, llm, top_k=3, min_score=min_score), store, llm
+    retriever, llm = FakeRetriever(results), FakeLLM(reply, error)
+    return RagPipeline(retriever, llm, top_k=3, min_score=min_score), retriever, llm
 
 
 THREE = [result(1, 0.9), result(2, 0.8), result(3, 0.7)]
@@ -97,11 +92,12 @@ def test_timings_are_recorded():
     assert t["total"] == pytest.approx(t["retrieval"] + t["generation"])
 
 
-def test_top_k_and_filter_are_passed_to_store():
-    pipe, store, _ = make(THREE, "Answer [1].")
-    pipe.answer("q", top_k=2, where={"category": "eu_mdr"})
-    assert store.last_k == 2
-    assert store.last_where == {"category": "eu_mdr"}
+def test_question_top_k_and_filter_are_passed_to_retriever():
+    pipe, retriever, _ = make(THREE, "Answer [1].")
+    pipe.answer("  q  ", top_k=2, where={"category": "eu_mdr"})
+    assert retriever.last_query == "q"  # stripped
+    assert retriever.last_k == 2
+    assert retriever.last_where == {"category": "eu_mdr"}
 
 
 def test_prompt_contains_retrieved_chunks():
@@ -129,6 +125,14 @@ def test_low_score_refuses_without_calling_llm():
     assert out.refused and out.refusal_reason == "low_score"
     assert out.sources  # still returned, for the UI / evaluation
     assert llm.calls == []
+
+
+def test_threshold_uses_best_score_not_first_rank():
+    # Hybrid ranking can put a lower-cosine chunk first; one strong chunk is enough to answer.
+    pipe, _, llm = make([result(1, 0.4), result(2, 0.7)], "Answer [2].", min_score=0.5)
+    out = pipe.answer("q")
+    assert not out.refused
+    assert len(llm.calls) == 1
 
 
 def test_llm_refusal_is_detected():

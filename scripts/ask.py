@@ -4,6 +4,7 @@ Usage (from the project root, venv active, Ollama running, after scripts/index.p
     python scripts/ask.py "What should an SBOM contain?"
     python scripts/ask.py "How is software classified?" --category eu_guidance eu_regulation
     python scripts/ask.py "What is a PCCP?" --k 3 --show-sources
+    python scripts/ask.py "How does the guidance define fuzz testing?" --mode dense
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ from config import get_settings  # noqa: E402
 from generation.llm import LLMError, OllamaClient  # noqa: E402
 from rag.pipeline import RagPipeline  # noqa: E402
 from retrieval.embedder import Embedder  # noqa: E402
+from retrieval.reranker import CrossEncoderReranker  # noqa: E402
+from retrieval.retriever import MODES, make_retriever  # noqa: E402
 from retrieval.vector_store import VectorStore, make_filter  # noqa: E402
 
 
@@ -36,6 +39,7 @@ def main() -> None:
     parser.add_argument("--category", nargs="+", help="only these categories")
     parser.add_argument("--doc-id", nargs="+", help="only these documents")
     parser.add_argument("--show-sources", action="store_true", help="print all retrieved chunks")
+    parser.add_argument("--mode", choices=MODES, help="retrieval mode (default RETRIEVAL_MODE)")
     args = parser.parse_args()
 
     settings = get_settings()
@@ -59,9 +63,21 @@ def main() -> None:
         num_ctx=settings.llm_num_ctx,
         timeout=settings.llm_timeout,
     )
-    pipeline = RagPipeline(
-        embedder, store, llm, top_k=settings.top_k, min_score=settings.min_score
+    mode = args.mode or settings.retrieval_mode
+    reranker = (
+        CrossEncoderReranker(settings.reranker_model, device=settings.embedding_device)
+        if mode == "hybrid_rerank"
+        else None
     )
+    retriever = make_retriever(
+        mode,
+        embedder,
+        store,
+        candidates=settings.hybrid_candidates,
+        rrf_k=settings.rrf_k,
+        reranker=reranker,
+    )
+    pipeline = RagPipeline(retriever, llm, top_k=settings.top_k, min_score=settings.min_score)
 
     where = make_filter(category=one_or_many(args.category), doc_id=one_or_many(args.doc_id))
     try:

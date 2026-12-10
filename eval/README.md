@@ -8,6 +8,8 @@ How well does MedDoc find the right pages, answer from them, and refuse when the
 python eval/run_eval.py --retrieval-only          # seconds: Recall@k and MRR only
 python eval/run_eval.py --label baseline          # full run: retrieval + answers + judge (~45 min on an 8 GB M2)
 python eval/run_eval.py --limit 5                 # smoke test
+python eval/run_eval.py --retrieval-only --modes dense bm25 hybrid hybrid_rerank   # compare retrieval modes
+python eval/run_eval.py --retrieval-only --questions eval/questions_paraphrased.jsonl
 ```
 
 Ollama must be running. Each run writes `results/<run_id>/` (summary and every answer, per chunk size)
@@ -24,6 +26,10 @@ Under memory pressure a question takes minutes instead of about 25 s.
   Types: definitions, facts, procedures, classification, one multi-document question.
 - **7 unanswerable.** Six are in-domain but not covered (e.g. EU AI Act fines, GDPR), so they need the LLM to refuse.
   One is off-topic (capital of France), which the score threshold should catch.
+
+[questions_paraphrased.jsonl](questions_paraphrased.jsonl) has 12 more questions (added in M5): the same facts and
+gold pages as 12 of the originals, reworded in plain language without the documents' terms. They were written before
+any run on them and not changed afterwards. See "M5" below for why they exist.
 
 ## Metrics
 
@@ -90,3 +96,80 @@ The judge is the same 3B model that writes the answers, asked for a JSON verdict
 **So:** retrieval, refusal, citation and latency numbers come from deterministic code and are reliable.
 The judge scores are approximate: use them to compare runs (before/after a change), not as absolute quality.
 A stronger judge (e.g. a 7B model in a separate pass) is the upgrade path if absolute scores are needed.
+
+## M5: hybrid search and reranking
+
+Four retrieval modes (`--mode` in `scripts/ask.py`, `scripts/search.py`, and `--modes` here):
+
+| Mode | How it ranks chunks |
+|---|---|
+| `dense` | Vector search only (M1–M4). Finds meaning, misses exact terms. |
+| `bm25` | Keyword search (Okapi BM25, k1 1.5, b 0.75). Finds exact terms, misses paraphrases. |
+| `hybrid` | Both lists merged with Reciprocal Rank Fusion: score = sum of 1/(60 + rank). |
+| `hybrid_rerank` | The top 20 from each list go to a cross-encoder (ms-marco-MiniLM-L-6-v2), which reads question and chunk together and picks the best 5. **Default.** |
+
+### Retrieval, chunks_256
+
+| Mode | Recall@1 | Recall@5 | MRR@10 | Paraphrased Recall@5 | Paraphrased MRR | Retrieval p50 |
+|---|---|---|---|---|---|---|
+| dense (M4) | 0.605 | 0.860 | 0.691 | 0.333 | 0.278 | 13 ms |
+| bm25 | 0.651 | 0.930 | 0.767 | 0.167 | 0.149 | 11 ms |
+| hybrid (RRF) | 0.651 | 0.884 | 0.746 | 0.417 | 0.177 | 13 ms |
+| **hybrid_rerank** | **0.791** | **0.930** | **0.836** | **0.417** | 0.250 | 438 ms |
+
+Runs `20261210-001603` (original set, also has chunks_510) and `20261210-001707` (paraphrased).
+
+- **The original questions favour keyword search.** They were drafted while reading the PDFs, so they reuse the
+  documents' wording, which is exactly what BM25 rewards. On paraphrased questions BM25 drops to 0.167.
+  Choosing a mode on the original set alone would have picked BM25, so both sets are used.
+- **RRF on its own disappoints.** It averages two rankings, so when one list is wrong it drags the other down:
+  for q033 BM25 ranks the gold page 1st, but dense search misses it and the fused rank is 8.
+- **The reranker is the only mode that is good on both sets.** It judges relevance itself instead of averaging,
+  so it keeps BM25's exact-term hits and dense search's paraphrase hits. Its biggest gain is Recall@1
+  (0.605 to 0.791): the right page moves to the top, not just into the top 5.
+- **chunks_510** reaches Recall@5 0.953 with hybrid_rerank, but its MRR is lower (0.762 vs 0.836), it is twice as
+  slow to rerank (843 ms), and every chunk costs the LLM twice the prompt. 256 stays the default.
+- **Paraphrases are still hard** (best 0.417 with only 12 questions). A larger embedding model is the next lever.
+
+### End-to-end, chunks_256 (run `20261210-001913`)
+
+| Metric | M4 dense | M5 hybrid_rerank |
+|---|---|---|
+| Recall@5 | 0.860 | **0.930** |
+| answered_rate | 0.953 | **1.000** |
+| refusal_accuracy | 1.000 | 1.000 |
+| citation_hit_rate | 0.780 | 0.791 |
+| faithfulness (judge) | 0.854 | 0.814 |
+| correctness (judge) | 0.756 | **0.814** |
+| total p50 / p95 | 12.4 s / 24.0 s | 8.2 s / 16.0 s |
+
+Question by question:
+
+- **Fixed by better retrieval:** q009 (fuzz testing, previously a made-up definition), q028 (rule 11 class IIa),
+  q042 (previously wrongly refused), q024 and q043 now correct and citing the gold page.
+- **A new failure: q036.** M4 refused it ("How does MDCG 2019-11 define software?"); M5 still misses the
+  page, and this time the model answers with an invented definition. A refusal turned into a hallucination.
+  q027 is similar: the gold page is missed and the answer adds "or animals" to the definition.
+- **Generation errors with the right page at rank 1:** q034 confuses Rule 6 (transient use) with Rule 7
+  (short-term use). Retrieval cannot fix this.
+- **Most other verdict changes are judge noise.** q003, q029, q031 and q040 were marked worse, but on reading
+  they are correct and supported. Faithfulness going from 0.854 to 0.814 is within that noise.
+- **Latency:** the lower total time is mostly from a freshly restarted Mac (no swap), not from M5. Reranking adds
+  about 0.4–0.7 s per question; generation is still almost all of the time.
+
+### Refusal threshold
+
+`min_score` (0.55) still applies to cosine similarity: in every mode each result carries its cosine score,
+and the reranker only changes the order. On all 62 questions with hybrid_rerank, the lowest best-score of an
+answerable question is 0.639, so none is blocked; the off-topic question scores 0.459 and is still refused
+before the LLM. The pipeline now gates on the best score among the results, because after reranking
+rank 1 is not always the highest cosine.
+
+### A bug worth knowing about
+
+The reranker first returned NaN for every score. Its weights, memory-mapped from safetensors, started 2 bytes
+off a 16-byte boundary, and PyTorch's CPU matrix multiply returned garbage on that layout. Copying the
+weights after loading fixes it (`_copy_weights_to_aligned_memory` in `src/retrieval/reranker.py`), and
+`scores()` now raises if any score is not finite. Without that check, the reranker would have produced a
+meaningless order with no error, and the only symptom would have been worse metrics.
+

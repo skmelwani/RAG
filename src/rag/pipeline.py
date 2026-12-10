@@ -12,10 +12,9 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
-import numpy as np
-
 from generation.llm import Message
 from generation.prompt import REFUSAL, build_messages
+from retrieval.retriever import Retriever
 from retrieval.vector_store import SearchResult
 
 logger = logging.getLogger(__name__)
@@ -24,16 +23,6 @@ logger = logging.getLogger(__name__)
 _CITATION_PATTERN = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")
 
 RefusalReason = Literal["no_results", "low_score", "llm"]
-
-
-class QueryEmbedder(Protocol):
-    def embed_query(self, query: str) -> np.ndarray: ...
-
-
-class Searcher(Protocol):
-    def search(
-        self, query_embedding: np.ndarray, k: int, where: dict[str, Any] | None = None
-    ) -> list[SearchResult]: ...
 
 
 class ChatModel(Protocol):
@@ -91,14 +80,12 @@ def is_refusal(text: str) -> bool:
 class RagPipeline:
     def __init__(
         self,
-        embedder: QueryEmbedder,
-        store: Searcher,
+        retriever: Retriever,
         llm: ChatModel,
         top_k: int = 5,
         min_score: float = 0.0,
     ) -> None:
-        self.embedder = embedder
-        self.store = store
+        self.retriever = retriever
         self.llm = llm
         self.top_k = top_k
         self.min_score = min_score
@@ -121,15 +108,18 @@ class RagPipeline:
 
         timings: dict[str, float] = {}
         t0 = time.perf_counter()
-        results = self.store.search(self.embedder.embed_query(question), k=k, where=where)
+        results = self.retriever.retrieve(question, k=k, where=where)
         timings["retrieval"] = (time.perf_counter() - t0) * 1000
 
         # Refuse BEFORE the LLM when retrieval found nothing useful:
         # faster, and a model that is never called cannot hallucinate.
         if not results:
             return self._refusal(question, "no_results", results, timings)
-        if results[0].score < self.min_score:
-            logger.info("Best score %.3f < min_score %.3f: refusing", results[0].score, self.min_score)
+        # max(), not results[0]: with hybrid search the top-ranked chunk is not
+        # necessarily the one with the highest cosine score.
+        best = max(r.score for r in results)
+        if best < self.min_score:
+            logger.info("Best score %.3f < min_score %.3f: refusing", best, self.min_score)
             return self._refusal(question, "low_score", results, timings)
 
         t1 = time.perf_counter()
