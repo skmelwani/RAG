@@ -2,12 +2,13 @@
 
 Usage (from the project root, venv active):
     python eval/run_eval.py --retrieval-only                      # seconds: Recall@k, MRR for 256 and 510
+    python eval/run_eval.py --retrieval-only --chunk-sizes 256 --modes dense bm25 hybrid
     python eval/run_eval.py --chunk-sizes 256 --label baseline    # full run incl. LLM + judge (~20 min per chunk size)
     python eval/run_eval.py --limit 5                             # quick smoke test
 
 Outputs (eval/results/):
     <run_id>/summary.json, <run_id>/per_question_<chunk>.jsonl   all details of one run
-    summary.csv                                                  one row per run x chunk size, rebuilt from all runs
+    summary.csv                                                  one row per run x chunk size x mode, rebuilt from all runs
 
 Metrics:
     Retrieval (answerable questions, page-level): Recall@1/3/5/10, MRR@10
@@ -52,6 +53,8 @@ from evaluation.metrics import (  # noqa: E402
 from generation.llm import LLMError, OllamaClient  # noqa: E402
 from rag.pipeline import RagPipeline  # noqa: E402
 from retrieval.embedder import Embedder  # noqa: E402
+from retrieval.reranker import CrossEncoderReranker  # noqa: E402
+from retrieval.retriever import MODES, Retriever, make_retriever  # noqa: E402
 from retrieval.vector_store import VectorStore  # noqa: E402
 
 RESULTS_DIR = ROOT / "eval" / "results"
@@ -79,7 +82,7 @@ def git_commit() -> str:
 
 
 def evaluate_retrieval(
-    questions: list[dict[str, Any]], embedder: Embedder, store: VectorStore
+    questions: list[dict[str, Any]], retriever: Retriever
 ) -> tuple[dict[str, float], dict[str, dict[str, Any]]]:
     """Search each answerable question to depth max(K_VALUES); score by gold page."""
     ranks: list[int | None] = []
@@ -89,7 +92,7 @@ def evaluate_retrieval(
         if not q["answerable"]:
             continue
         t0 = time.perf_counter()
-        results = store.search(embedder.embed_query(q["question"]), k=max(K_VALUES))
+        results = retriever.retrieve(q["question"], k=max(K_VALUES))
         latencies.append((time.perf_counter() - t0) * 1000)
         rank = first_relevant_rank(results, gold_pages(q["sources"]))
         ranks.append(rank)
@@ -181,6 +184,9 @@ def rebuild_history() -> None:
         for path in sorted(RESULTS_DIR.glob("*/summary.json"))
         for row in json.loads(path.read_text(encoding="utf-8"))
     ]
+    for row in rows:  # runs from before M5 had only dense retrieval and one question set
+        row.setdefault("retrieval_mode", "dense")
+        row.setdefault("question_set", "questions.jsonl")
     fields: list[str] = []
     for row in rows:
         fields += [k for k in row if k not in fields]
@@ -200,6 +206,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate retrieval and answers on eval/questions.jsonl")
     parser.add_argument("--questions", type=Path, default=ROOT / "eval" / "questions.jsonl")
     parser.add_argument("--chunk-sizes", type=int, nargs="+", default=[256, 510])
+    parser.add_argument("--modes", nargs="+", choices=MODES, help="retrieval modes (default RETRIEVAL_MODE)")
     parser.add_argument("--retrieval-only", action="store_true", help="skip the LLM (fast)")
     parser.add_argument("--no-judge", action="store_true", help="generate answers but skip LLM-as-judge")
     parser.add_argument("--limit", type=int, help="only the first N questions (smoke test)")
@@ -209,6 +216,7 @@ def main() -> None:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     settings = get_settings()
     questions = load_questions(args.questions, args.limit)
+    modes = args.modes or [settings.retrieval_mode]
 
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
     run_dir = RESULTS_DIR / run_id
@@ -217,11 +225,15 @@ def main() -> None:
         "run_id": run_id,
         "label": args.label,
         "git_commit": git_commit(),
+        "question_set": args.questions.name,
         "n_questions": len(questions),
         "embedding_model": settings.embedding_model,
         "llm_model": None if args.retrieval_only else settings.llm_model,
         "top_k": settings.top_k,
         "min_score": settings.min_score,
+        "hybrid_candidates": settings.hybrid_candidates,
+        "rrf_k": settings.rrf_k,
+        "reranker_model": settings.reranker_model if "hybrid_rerank" in modes else None,
     }
 
     embedder = Embedder(
@@ -237,6 +249,11 @@ def main() -> None:
             timeout=settings.llm_timeout,
         )
     judge = Judge(llm) if llm and not args.no_judge else None
+    reranker = (
+        CrossEncoderReranker(settings.reranker_model, device=settings.embedding_device)
+        if "hybrid_rerank" in modes
+        else None
+    )
 
     rows: list[dict[str, Any]] = []
     for chunk_size in args.chunk_sizes:
@@ -244,31 +261,40 @@ def main() -> None:
         if store.count() == 0:
             sys.exit(f"Collection chunks_{chunk_size} is empty. Run: python scripts/index.py")
 
-        summary, per_q = evaluate_retrieval(questions, embedder, store)
-        if llm:
-            pipeline = RagPipeline(embedder, store, llm, top_k=settings.top_k, min_score=settings.min_score)
-            try:
-                answer_summary, answer_per_q = evaluate_answers(questions, pipeline, judge)
-            except LLMError as e:
-                sys.exit(f"LLM error: {e}")
-            summary.update(answer_summary)
-            for qid, extra in answer_per_q.items():
-                per_q.setdefault(qid, {}).update(extra)
+        for mode in modes:
+            retriever = make_retriever(
+                mode,
+                embedder,
+                store,
+                candidates=settings.hybrid_candidates,
+                rrf_k=settings.rrf_k,
+                reranker=reranker,
+            )
+            summary, per_q = evaluate_retrieval(questions, retriever)
+            if llm:
+                pipeline = RagPipeline(retriever, llm, top_k=settings.top_k, min_score=settings.min_score)
+                try:
+                    answer_summary, answer_per_q = evaluate_answers(questions, pipeline, judge)
+                except LLMError as e:
+                    sys.exit(f"LLM error: {e}")
+                summary.update(answer_summary)
+                for qid, extra in answer_per_q.items():
+                    per_q.setdefault(qid, {}).update(extra)
 
-        with (run_dir / f"per_question_{chunk_size}.jsonl").open("w", encoding="utf-8") as f:
-            for q in questions:
-                f.write(json.dumps({"id": q["id"], "question": q["question"], **per_q.get(q["id"], {})},
-                                   ensure_ascii=False) + "\n")
-        rows.append({**config, "chunk_size": chunk_size, **summary})
+            with (run_dir / f"per_question_{chunk_size}_{mode}.jsonl").open("w", encoding="utf-8") as f:
+                for q in questions:
+                    f.write(json.dumps({"id": q["id"], "question": q["question"], **per_q.get(q["id"], {})},
+                                       ensure_ascii=False) + "\n")
+            rows.append({**config, "chunk_size": chunk_size, "retrieval_mode": mode, **summary})
 
     (run_dir / "summary.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
 
     rebuild_history()
 
     # Markdown table for the terminal / README.
-    metric_keys = [k for k in rows[0] if k not in config and k != "chunk_size"]
+    metric_keys = [k for k in rows[0] if k not in config and k not in ("chunk_size", "retrieval_mode")]
     print(f"\nRun {run_id} {args.label!r} | {len(questions)} questions | commit {config['git_commit']}\n")
-    print("| metric | " + " | ".join(f"chunks_{r['chunk_size']}" for r in rows) + " |")
+    print("| metric | " + " | ".join(f"{r['chunk_size']} {r['retrieval_mode']}" for r in rows) + " |")
     print("|---|" + "---|" * len(rows))
     for k in metric_keys:
         print(f"| {k} | " + " | ".join(fmt(r.get(k)) for r in rows) + " |")
