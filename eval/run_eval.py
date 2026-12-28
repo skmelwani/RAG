@@ -50,7 +50,7 @@ from evaluation.metrics import (  # noqa: E402
     percentile,
     recall_at_k,
 )
-from generation.llm import LLMError, OllamaClient  # noqa: E402
+from generation.llm import LLMError, LLMUnavailableError, OllamaClient  # noqa: E402
 from agent.agent import Agent, AgentAnswer  # noqa: E402
 from agent.catalog import DocumentNameFilter  # noqa: E402
 from rag.factory import build_catalog  # noqa: E402
@@ -116,7 +116,18 @@ def evaluate_answers(
 ) -> tuple[dict[str, float], dict[str, dict[str, Any]]]:
     per_q: dict[str, dict[str, Any]] = {}
     for q in tqdm(questions, desc="answering", unit="q"):
-        out = pipeline.answer(q["question"])
+        try:
+            out = pipeline.answer(q["question"])
+        except LLMUnavailableError:
+            raise  # Ollama is down: no point continuing
+        except LLMError as e:
+            # One bad generation (e.g. Ollama's "token repeat limit") must not end a long run.
+            # It counts as a failed answer: not answered, not refused, correctness 0.
+            logger.warning("%s: LLM error, counted as a failed answer: %s", q["id"], e)
+            per_q[q["id"]] = {"error": str(e), "answer": "", "refused": False, "citations": []}
+            if q["answerable"]:
+                per_q[q["id"]]["citation_hit"] = False
+            continue
         row: dict[str, Any] = {
             "answer": out.answer,
             "refused": out.refused,
@@ -146,7 +157,8 @@ def evaluate_answers(
 
     answerable = [q for q in questions if q["answerable"]]
     unanswerable = [q for q in questions if not q["answerable"]]
-    answered = [q for q in answerable if not per_q[q["id"]]["refused"]]
+    answered = [q for q in answerable if not per_q[q["id"]]["refused"] and "error" not in per_q[q["id"]]]
+    timed = [r for r in per_q.values() if "timings_ms" in r]
 
     def score(qid: str, key: str) -> float | None:
         v = per_q[qid].get(key)
@@ -160,8 +172,9 @@ def evaluate_answers(
             else float("nan")
         ),
         "citation_hit_rate": mean(float(per_q[q["id"]]["citation_hit"]) for q in answered),
-        "total_p50_ms": percentile([r["timings_ms"]["total"] for r in per_q.values()], 50),
-        "total_p95_ms": percentile([r["timings_ms"]["total"] for r in per_q.values()], 95),
+        "total_p50_ms": percentile([r["timings_ms"]["total"] for r in timed], 50),
+        "total_p95_ms": percentile([r["timings_ms"]["total"] for r in timed], 95),
+        "llm_errors": sum("error" in r for r in per_q.values()),
     }
     agent_rows = [r for r in per_q.values() if "tool_calls" in r]
     if agent_rows:
@@ -175,7 +188,8 @@ def evaluate_answers(
         summary["faithfulness"] = mean(score(qid, "faithfulness") for qid in per_q)
         # A refused answerable question is simply wrong: score it 0, not "missing".
         summary["correctness"] = mean(
-            0.0 if per_q[q["id"]]["refused"] else score(q["id"], "correctness") for q in answerable
+            0.0 if per_q[q["id"]]["refused"] or "error" in per_q[q["id"]] else score(q["id"], "correctness")
+            for q in answerable
         )
         summary["judge_errors"] = sum(
             1

@@ -102,3 +102,22 @@ def test_judge_correctness_includes_reference():
     v = Judge(llm).correctness("Q?", "The reference.", "An answer.")
     assert "REFERENCE: The reference." in llm.calls[0][0][1]["content"]
     assert v.score == 0.0
+
+
+def test_judge_llm_error_becomes_judge_error_not_crash():
+    from evaluation.judge import Judge
+    from generation.llm import LLMError, LLMUnavailableError
+
+    class Failing:
+        def __init__(self, error):
+            self.error = error
+
+        def chat(self, messages, json_mode=False):
+            raise self.error
+
+    verdict = Judge(Failing(LLMError("token repeat limit reached"))).correctness("q", "ref", "ans")
+    assert verdict.label is None and "token repeat limit" in verdict.reason
+    import pytest
+
+    with pytest.raises(LLMUnavailableError):
+        Judge(Failing(LLMUnavailableError("down"))).correctness("q", "ref", "ans")
