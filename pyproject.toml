@@ -2,3 +2,18 @@
 # Lets tests import `ingest` and `config` from src/ without installing the package.
 pythonpath = ["src"]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+src = ["src", "tests", "eval"]
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, import order, bugbear (likely bugs), pyupgrade, simplify
+select = ["E", "F", "I", "B", "UP", "SIM"]
+# E501: `ruff format` wraps code; the long lines left are LLM prompt text, which must not be re-wrapped
+# (that would change the prompts the evaluation measured). SIM905: a .split() word list reads better.
+ignore = ["E501", "SIM905"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["agent", "api", "config", "evaluation", "generation", "ingest", "rag", "retrieval"]

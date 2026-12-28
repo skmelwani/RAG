@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
+
 import pytest
 from transformers import AutoTokenizer
 
@@ -35,7 +37,7 @@ def test_no_chunk_exceeds_chunk_size(tokenizer):
 
 def test_consecutive_chunks_overlap(tokenizer):
     chunks = chunk_page(make_page(long_text()), tokenizer, CHUNK_SIZE, OVERLAP, "h")
-    for prev, nxt in zip(chunks, chunks[1:]):
+    for prev, nxt in pairwise(chunks):
         # The next chunk starts with a sentence the previous chunk ended with,
         # and the previous chunk's last sentence is carried over too.
         first_sentence = nxt.text.split(". ")[0]

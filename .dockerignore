@@ -1,0 +1,13 @@
+.git
+.venv
+.env
+.pytest_cache
+.ruff_cache
+**/__pycache__
+eval
+tests
+*.docx
+prompt.txt
+# PDFs, chunks and the vector DB are mounted as a volume, not baked into the image.
+data/*
+!data/manifest.csv

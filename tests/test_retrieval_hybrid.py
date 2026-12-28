@@ -17,7 +17,9 @@ from test_vector_store import FakeEmbedder, make_chunk
 
 
 def sr(chunk_id: str, text: str, doc_id: str = "d", category: str = "c") -> SearchResult:
-    return SearchResult(chunk_id=chunk_id, text=text, doc_id=doc_id, title="T", category=category, page=1, score=0.0)
+    return SearchResult(
+        chunk_id=chunk_id, text=text, doc_id=doc_id, title="T", category=category, page=1, score=0.0
+    )
 
 
 # ---------- tokenizer ----------

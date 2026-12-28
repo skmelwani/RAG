@@ -84,8 +84,15 @@ class AnswerResponse(BaseModel):
                 for c in a.citations
             ],
             sources=[
-                Source(number=n, title=s.title, page=s.page, doc_id=s.doc_id, category=s.category,
-                       score=round(s.score, 4), text=s.text)
+                Source(
+                    number=n,
+                    title=s.title,
+                    page=s.page,
+                    doc_id=s.doc_id,
+                    category=s.category,
+                    score=round(s.score, 4),
+                    text=s.text,
+                )
                 for n, s in enumerate(a.sources, start=1)
             ],
             warnings=a.warnings,

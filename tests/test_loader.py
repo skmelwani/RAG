@@ -60,7 +60,9 @@ def load(path: Path):
 
 
 def test_loads_one_page_object_per_pdf_page(tmp_path):
-    pdf = make_pdf(tmp_path / "a.pdf", [LONG_TEXT, "Second page talks about cybersecurity controls in detail."])
+    pdf = make_pdf(
+        tmp_path / "a.pdf", [LONG_TEXT, "Second page talks about cybersecurity controls in detail."]
+    )
     pages = load(pdf)
     assert len(pages) == 2
     assert "software architecture" in pages[0].text
@@ -163,9 +165,7 @@ HEADER = "filename,doc_id,title,category,version\n"
 def test_manifest_keyed_by_filename(tmp_path):
     m = tmp_path / "manifest.csv"
     m.write_text(
-        HEADER
-        + 'a.pdf,doc_a,"Title, with comma",fda_guidance,1\n'
-        + "b.pdf,doc_b,Title B,eu_mdr,2\n",
+        HEADER + 'a.pdf,doc_a,"Title, with comma",fda_guidance,1\n' + "b.pdf,doc_b,Title B,eu_mdr,2\n",
         encoding="utf-8",
     )
     rows = load_manifest(m)

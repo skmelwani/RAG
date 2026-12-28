@@ -62,16 +62,31 @@ class FakeService:
 
     def ingest(self, chunk_size=None):
         self._maybe_fail()
-        return {"documents": ["doc"], "skipped": [], "chunks": 3, "embedded": 0, "added": [],
-                "unchanged": ["doc"], "removed": [], "collection_size": 3, "seconds": 1.0}
+        return {
+            "documents": ["doc"],
+            "skipped": [],
+            "chunks": 3,
+            "embedded": 0,
+            "added": [],
+            "unchanged": ["doc"],
+            "removed": [],
+            "collection_size": 3,
+            "seconds": 1.0,
+        }
 
     def feedback(self, record):
         self.feedback_rows.append(record)
         return "fb1"
 
     def health(self):
-        return {"status": "ok", "ollama": True, "llm_model": "m", "index_chunks": 3,
-                "retrieval_mode": "hybrid_rerank", "models_loaded": True}
+        return {
+            "status": "ok",
+            "ollama": True,
+            "llm_model": "m",
+            "index_chunks": 3,
+            "retrieval_mode": "hybrid_rerank",
+            "models_loaded": True,
+        }
 
 
 @pytest.fixture
@@ -95,13 +110,20 @@ def test_health(client):
 
 
 def test_query_returns_answer_citations_and_numbered_sources(client, service):
-    r = client.post("/query", json={"question": "  What is an SBOM?  ", "top_k": 3,
-                                    "filters": {"doc_id": ["mdcg_2019_11"]}})
+    r = client.post(
+        "/query",
+        json={"question": "  What is an SBOM?  ", "top_k": 3, "filters": {"doc_id": ["mdcg_2019_11"]}},
+    )
     assert r.status_code == 200
     body = r.json()
     assert body["answer"] == "A list of components [1]."
-    assert body["citations"][0] == {"number": 1, "title": "Cyber Guidance", "page": 10, "doc_id": "doc",
-                                    "label": "[1] Cyber Guidance, p. 10"}
+    assert body["citations"][0] == {
+        "number": 1,
+        "title": "Cyber Guidance",
+        "page": 10,
+        "doc_id": "doc",
+        "label": "[1] Cyber Guidance, p. 10",
+    }
     assert [s["number"] for s in body["sources"]] == [1, 2, 3]
     assert body["timings_ms"]["retrieval"] == 12.3
     assert service.calls[-1] == ("query", "What is an SBOM?", 3, {"doc_id": "mdcg_2019_11"})
@@ -114,8 +136,14 @@ def test_query_filters_with_several_values(client, service):
 
 @pytest.mark.parametrize(
     "payload",
-    [{}, {"question": ""}, {"question": "   "}, {"question": "q", "top_k": 0}, {"question": "q", "top_k": 99},
-     {"question": "x" * 2001}],
+    [
+        {},
+        {"question": ""},
+        {"question": "   "},
+        {"question": "q", "top_k": 0},
+        {"question": "q", "top_k": 99},
+        {"question": "x" * 2001},
+    ],
 )
 def test_invalid_query_is_rejected_before_the_service(client, service, payload):
     assert client.post("/query", json=payload).status_code == 422
@@ -125,7 +153,9 @@ def test_invalid_query_is_rejected_before_the_service(client, service, payload):
 def test_chat_returns_session_and_rewrite(client, service):
     first = client.post("/chat", json={"question": "What is an SBOM?"}).json()
     assert first["session_id"] == "new-session"
-    second = client.post("/chat", json={"question": "Is it mandatory?", "session_id": first["session_id"]}).json()
+    second = client.post(
+        "/chat", json={"question": "Is it mandatory?", "session_id": first["session_id"]}
+    ).json()
     assert second["standalone_question"] == "standalone: Is it mandatory?" and second["rewritten"]
     assert service.calls[-1] == ("chat", "new-session", "Is it mandatory?")
 
@@ -137,8 +167,10 @@ def test_agent_returns_tool_calls(client):
 
 
 def test_feedback_is_stored(client, service):
-    r = client.post("/feedback", json={"question": "q", "answer": "a", "rating": "down",
-                                       "comment": "wrong page", "endpoint": "query"})
+    r = client.post(
+        "/feedback",
+        json={"question": "q", "answer": "a", "rating": "down", "comment": "wrong page", "endpoint": "query"},
+    )
     assert r.status_code == 200 and r.json() == {"stored": True, "id": "fb1"}
     assert service.feedback_rows[0]["rating"] == "down"
     assert client.post("/feedback", json={"question": "q", "answer": "a", "rating": 5}).status_code == 422

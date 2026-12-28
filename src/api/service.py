@@ -20,7 +20,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -145,7 +145,7 @@ class MedDocService:
     def feedback(self, record: dict[str, Any]) -> str:
         """Append one rating to data/feedback.jsonl (one JSON object per line)."""
         feedback_id = uuid.uuid4().hex
-        row = {"id": feedback_id, "time": datetime.now(timezone.utc).isoformat(), **record}
+        row = {"id": feedback_id, "time": datetime.now(UTC).isoformat(), **record}
         self.feedback_path.parent.mkdir(parents=True, exist_ok=True)
         with self._lock, self.feedback_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -173,4 +173,3 @@ class MedDocService:
             "retrieval_mode": self.settings.retrieval_mode,
             "models_loaded": self.loaded,
         }
-

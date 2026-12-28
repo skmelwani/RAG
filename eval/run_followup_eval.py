@@ -104,9 +104,15 @@ def main() -> None:
                 row[variant] = {"query": query, "first_relevant_rank": rank}
             per_conv.append(row)
         for variant in variants:
-            entry = {"run_id": run_id, "label": args.label, "git_commit": git_commit(),
-                     "chunk_size": settings.chunk_size, "retrieval_mode": mode, "variant": variant,
-                     "n": len(convs)}
+            entry = {
+                "run_id": run_id,
+                "label": args.label,
+                "git_commit": git_commit(),
+                "chunk_size": settings.chunk_size,
+                "retrieval_mode": mode,
+                "variant": variant,
+                "n": len(convs),
+            }
             entry.update({f"recall@{k}": recall_at_k(ranks[variant], k) for k in K_VALUES})
             entry["mrr@10"] = mrr(ranks[variant])
             summary.append(entry)
@@ -132,7 +138,9 @@ def main() -> None:
     for metric in metrics:
         print(f"| {metric} | " + " | ".join(fmt(e[metric]) for e in summary) + " |")
     if rewrite_ms:
-        print(f"rewrite latency p50 {percentile(rewrite_ms, 50):.0f} ms, p95 {percentile(rewrite_ms, 95):.0f} ms")
+        print(
+            f"rewrite latency p50 {percentile(rewrite_ms, 50):.0f} ms, p95 {percentile(rewrite_ms, 95):.0f} ms"
+        )
     print(f"Details: {out.relative_to(ROOT)}/")
 
 

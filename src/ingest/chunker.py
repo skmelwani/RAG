@@ -48,9 +48,7 @@ def _hard_split(text: str, tokenizer: PreTrainedTokenizerBase, max_tokens: int) 
     token ids, because decoding with an uncased tokenizer (like bge) would
     lowercase the text and mangle spacing.
     """
-    encoding = tokenizer(
-        text, add_special_tokens=False, return_offsets_mapping=True, verbose=False
-    )
+    encoding = tokenizer(text, add_special_tokens=False, return_offsets_mapping=True, verbose=False)
     offsets = encoding["offset_mapping"]
     units = []
     for start in range(0, len(offsets), max_tokens):

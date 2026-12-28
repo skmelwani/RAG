@@ -53,7 +53,9 @@ class CrossEncoderReranker:
         if not texts:
             return np.zeros(0, dtype=np.float32)
         s = np.asarray(
-            self.model.predict([(query, t) for t in texts], batch_size=self.batch_size, show_progress_bar=False),
+            self.model.predict(
+                [(query, t) for t in texts], batch_size=self.batch_size, show_progress_bar=False
+            ),
             dtype=np.float32,
         )
         if not np.isfinite(s).all():

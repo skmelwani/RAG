@@ -46,8 +46,10 @@ def main() -> None:
     for r in out.tool_calls:
         flag = " (automatic)" if r.automatic else ""
         status = "ok" if r.ok else f"ERROR: {r.error}"
-        print(f"  {r.step}. {r.name}{flag} {json.dumps(r.arguments, ensure_ascii=False)} -> "
-              f"{r.n_sources} sources, {r.ms:.0f} ms, {status}")
+        print(
+            f"  {r.step}. {r.name}{flag} {json.dumps(r.arguments, ensure_ascii=False)} -> "
+            f"{r.n_sources} sources, {r.ms:.0f} ms, {status}"
+        )
     if out.fallback:
         print(f"  (fallback: {out.fallback})")
 
@@ -62,8 +64,10 @@ def main() -> None:
     for w in out.warnings:
         print(f"\nWarning: {w}")
     t = out.timings_ms
-    print(f"\nTiming: tools {t.get('agent', 0):.0f} ms | generation {t.get('generation', 0):.0f} ms | "
-          f"total {t.get('total', 0):.0f} ms")
+    print(
+        f"\nTiming: tools {t.get('agent', 0):.0f} ms | generation {t.get('generation', 0):.0f} ms | "
+        f"total {t.get('total', 0):.0f} ms"
+    )
 
 
 if __name__ == "__main__":

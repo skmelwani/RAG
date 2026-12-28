@@ -30,7 +30,9 @@ class IngestResult:
     seconds: float = 0.0
 
 
-def build_chunks(settings: Settings, chunk_size: int | None = None, overlap: int | None = None) -> IngestResult:
+def build_chunks(
+    settings: Settings, chunk_size: int | None = None, overlap: int | None = None
+) -> IngestResult:
     """Load every PDF in the manifest, clean it, and split it into chunks.
 
     One broken or missing file is skipped (and reported), not fatal.

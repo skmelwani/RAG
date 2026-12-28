@@ -1,0 +1,72 @@
+# MedDoc: Ollama (LLM) + API (FastAPI) + UI (Streamlit).
+#
+#   docker compose up --build              # first start pulls the LLM and downloads the embedding models
+#   curl -X POST localhost:8000/ingest     # first time only: parse ./data/raw PDFs and build the index
+#   open http://localhost:8501             # UI;  API docs: http://localhost:8000/docs
+#
+# On a Mac, Ollama inside Docker cannot use the GPU and is several times slower.
+# Run the Ollama app natively instead and start only api + ui:
+#   OLLAMA_URL=http://host.docker.internal:11434 docker compose up --build --no-deps api ui
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama:/root/.ollama
+    ports:
+      - "11434:11434"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # One-off job: download the LLM into the ollama volume (skipped quickly if already there).
+  ollama-pull:
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${LLM_MODEL:-llama3.2:3b}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build: .
+    image: meddoc:latest
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
+      LLM_MODEL: ${LLM_MODEL:-llama3.2:3b}
+    volumes:
+      - ./data:/app/data          # PDFs in data/raw, chunks, Chroma index, feedback.jsonl
+      - hf-cache:/cache/huggingface
+    ports:
+      - "8000:8000"
+    depends_on:
+      ollama-pull:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      start_period: 180s          # first start downloads models
+      retries: 5
+
+  ui:
+    image: meddoc:latest
+    command: ["streamlit", "run", "ui/app.py", "--server.address", "0.0.0.0", "--server.port", "8501"]
+    environment:
+      API_URL: http://api:8000
+    ports:
+      - "8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  ollama:
+  hf-cache:

@@ -16,17 +16,34 @@ from rag.pipeline import RagPipeline
 from retrieval.vector_store import SearchResult
 
 DOCS = [
-    DocumentInfo("eu_mdr", "Regulation (EU) 2017/745 (EU MDR)", "eu_regulation", "OJ L 117",
-                 aliases=("EU MDR", "MDR", "2017/745")),
+    DocumentInfo(
+        "eu_mdr",
+        "Regulation (EU) 2017/745 (EU MDR)",
+        "eu_regulation",
+        "OJ L 117",
+        aliases=("EU MDR", "MDR", "2017/745"),
+    ),
     DocumentInfo("mdcg", "MDCG 2019-11 software guidance", "eu_guidance", "Rev.1", aliases=("MDCG 2019-11",)),
-    DocumentInfo("fda_ai", "FDA AI-enabled device software", "fda_guidance", "Draft, January 7, 2025",
-                 aliases=("FDA AI guidance",)),
+    DocumentInfo(
+        "fda_ai",
+        "FDA AI-enabled device software",
+        "fda_guidance",
+        "Draft, January 7, 2025",
+        aliases=("FDA AI guidance",),
+    ),
 ]
 
 
 def chunk(doc_id: str, page: int, score: float = 0.8, n: int = 0) -> SearchResult:
-    return SearchResult(f"{doc_id}-p{page}-c{n}", f"Text of {doc_id} page {page}.", doc_id,
-                        f"Title {doc_id}", "cat", page, score)
+    return SearchResult(
+        f"{doc_id}-p{page}-c{n}",
+        f"Text of {doc_id} page {page}.",
+        doc_id,
+        f"Title {doc_id}",
+        "cat",
+        page,
+        score,
+    )
 
 
 class RecordingRetriever:
@@ -47,8 +64,12 @@ class RecordingRetriever:
 class ScriptedLLM:
     """chat_tools replies from a script (one list of ToolCalls per step); chat gives the answer."""
 
-    def __init__(self, steps: list[list[ToolCall]] | None = None, answer: str = "Answer [1].",
-                 error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        steps: list[list[ToolCall]] | None = None,
+        answer: str = "Answer [1].",
+        error: Exception | None = None,
+    ) -> None:
         self.steps = list(steps or [])
         self.answer = answer
         self.error = error
@@ -59,8 +80,11 @@ class ScriptedLLM:
             raise self.error
         self.tool_messages.append(list(messages))
         calls = self.steps.pop(0) if self.steps else []
-        return AssistantReply(content="" if calls else "DONE", tool_calls=calls,
-                              message={"role": "assistant", "content": "", "tool_calls": []})
+        return AssistantReply(
+            content="" if calls else "DONE",
+            tool_calls=calls,
+            message={"role": "assistant", "content": "", "tool_calls": []},
+        )
 
     def chat(self, messages):
         return self.answer
@@ -85,7 +109,11 @@ def make_agent(catalog, steps=None, answer="Answer [1].", error=None, score=0.8,
     "query, ids, rest",
     [
         ("How does MDCG 2019-11 define software?", ["mdcg"], "How does define software?"),
-        ("What counts as a serious incident under the MDR?", ["eu_mdr"], "What counts as a serious incident?"),
+        (
+            "What counts as a serious incident under the MDR?",
+            ["eu_mdr"],
+            "What counts as a serious incident?",
+        ),
         ("How does the EU MDR define a device?", ["eu_mdr"], "How does define a device?"),  # one doc, not two
         ("Class under the MDR, and how does MDCG 2019-11 show it?", ["mdcg", "eu_mdr"], None),
         ("What is an SBOM?", [], "What is an SBOM?"),
@@ -136,28 +164,38 @@ def toolbox(catalog, max_sources=8):
 
 def test_search_uses_model_doc_id_and_strips_names(catalog):
     box, retriever = toolbox(catalog)
-    result, record = box.execute(ToolCall("search_documents", {"query": "MDCG 2019-11 software", "doc_id": "mdcg"}), 1)
+    result, record = box.execute(
+        ToolCall("search_documents", {"query": "MDCG 2019-11 software", "doc_id": "mdcg"}), 1
+    )
     assert result.ok and record.n_sources == 2
     assert retriever.calls[-1] == ("software", 5, {"doc_id": "mdcg"})
 
 
 def test_search_name_in_query_becomes_filter(catalog):
     box, retriever = toolbox(catalog)
-    box.execute(ToolCall("search_documents", {"query": "How does MDCG 2019-11 define software?",
-                                              "category": "eu_guidance"}), 1)
+    box.execute(
+        ToolCall(
+            "search_documents", {"query": "How does MDCG 2019-11 define software?", "category": "eu_guidance"}
+        ),
+        1,
+    )
     assert retriever.calls[-1] == ("How does define software?", 5, {"doc_id": "mdcg"})
 
 
 def test_model_category_filter_is_ignored(catalog):
     box, retriever = toolbox(catalog)
-    result, _ = box.execute(ToolCall("search_documents", {"query": "classification rules", "category": "fda_guidance"}), 1)
+    result, _ = box.execute(
+        ToolCall("search_documents", {"query": "classification rules", "category": "fda_guidance"}), 1
+    )
     assert result.ok and retriever.calls[-1][2] is None
     assert "category" not in box.tools["search_documents"].parameters
 
 
 def test_search_treats_none_strings_as_missing(catalog):
     box, retriever = toolbox(catalog)
-    result, _ = box.execute(ToolCall("search_documents", {"query": "sbom", "doc_id": "", "category": "none"}), 1)
+    result, _ = box.execute(
+        ToolCall("search_documents", {"query": "sbom", "doc_id": "", "category": "none"}), 1
+    )
     assert result.ok and retriever.calls[-1][2] is None
 
 
@@ -190,8 +228,9 @@ def test_metadata_and_list_are_citable_sources(catalog):
 
 def test_compare_searches_each_document(catalog):
     box, retriever = toolbox(catalog)
-    result, record = box.execute(ToolCall("compare_documents", {"topic": "software under the MDR",
-                                                                 "doc_ids": ["eu_mdr", "mdcg"]}), 1)
+    result, record = box.execute(
+        ToolCall("compare_documents", {"topic": "software under the MDR", "doc_ids": ["eu_mdr", "mdcg"]}), 1
+    )
     assert [c[2] for c in retriever.calls] == [{"doc_id": "eu_mdr"}, {"doc_id": "mdcg"}]
     assert "MDR" not in retriever.calls[0][0]
     assert "== eu_mdr ==" in result.text and "== mdcg ==" in result.text and record.n_sources == 4
@@ -243,7 +282,9 @@ def test_max_steps_bounds_the_loop(catalog):
 
 def test_repeated_identical_call_is_not_executed_twice(catalog):
     call = ToolCall("search_documents", {"query": "sbom"})
-    agent, retriever, llm = make_agent(catalog, steps=[[call], [call], [ToolCall("search_documents", {"query": "q"})]])
+    agent, retriever, llm = make_agent(
+        catalog, steps=[[call], [call], [ToolCall("search_documents", {"query": "q"})]]
+    )
     out = agent.answer("q")
     assert len(retriever.calls) == 2 and len(out.tool_calls) == 2  # initial search + one "sbom"
     assert "already made this call" in llm.tool_messages[2][-1]["content"]
@@ -305,11 +346,15 @@ def client_replying(message: dict) -> OllamaClient:
 
 
 def test_chat_tools_parses_tool_calls():
-    msg = {"role": "assistant", "content": "", "tool_calls": [
-        {"function": {"name": "search_documents", "arguments": {"query": "sbom"}}},
-        {"function": {"name": "list_documents", "arguments": "{}"}},
-        {"function": {"name": "get_metadata", "arguments": "{broken"}},
-    ]}
+    msg = {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {"function": {"name": "search_documents", "arguments": {"query": "sbom"}}},
+            {"function": {"name": "list_documents", "arguments": "{}"}},
+            {"function": {"name": "get_metadata", "arguments": "{broken"}},
+        ],
+    }
     reply = client_replying(msg).chat_tools([{"role": "user", "content": "q"}], [{"type": "function"}])
     assert reply.tool_calls == [
         ToolCall("search_documents", {"query": "sbom"}),
@@ -357,4 +402,3 @@ def test_calls_differing_only_in_ignored_arguments_are_duplicates(catalog):
     out = agent.answer("Which documents do you have?")
     assert [r.name for r in out.tool_calls] == ["search_documents", "list_documents"]
     assert "already made this call" in llm.tool_messages[2][-1]["content"]
-
