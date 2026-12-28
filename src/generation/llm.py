@@ -1,21 +1,40 @@
 """Minimal client for a local Ollama server (REST API, no SDK).
 
-Only one call is needed for RAG: send chat messages, get the reply text.
+RAG needs one call: send chat messages, get the reply text (chat).
+The agent (M7) also needs tool calling: send messages plus tool schemas, get
+either text or a list of tool calls (chat_tools).
 Writing it with plain HTTP shows exactly what goes over the wire, and it is
 easy to replace with a fake in tests.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import time
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 
 logger = logging.getLogger(__name__)
 
-Message = dict[str, str]  # {"role": "system" | "user" | "assistant", "content": "..."}
+# {"role": "system" | "user" | "assistant" | "tool", "content": "..."}; assistant
+# messages may also carry "tool_calls", so values are not always strings.
+Message = dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    name: str
+    arguments: dict[str, Any]  # parsed JSON; {} if the model sent none
+
+
+@dataclass
+class AssistantReply:
+    content: str
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    message: Message = field(default_factory=dict)  # as returned, to append to the history
 
 
 class LLMError(RuntimeError):
@@ -64,15 +83,40 @@ class OllamaClient:
             LLMUnavailableError: server not running, unreachable or too slow.
             LLMError: model not pulled, server error, or a reply in an unexpected format.
         """
-        payload: dict[str, Any] = {
-            "model": self.model,
-            "messages": messages,
-            "stream": False,  # one JSON reply instead of a token stream
-            "options": self.options,
-        }
+        payload: dict[str, Any] = {"model": self.model, "messages": messages}
         if json_mode:
             payload["format"] = "json"
+        content: str = self._post(payload).get("content", "")
+        return content.strip()
 
+    def chat_tools(self, messages: list[Message], tools: list[dict[str, Any]]) -> AssistantReply:
+        """Like chat(), but the model may answer with tool calls instead of text.
+
+        `tools` are JSON schemas in the OpenAI/Ollama format:
+        {"type": "function", "function": {"name", "description", "parameters"}}.
+        Arguments the model sends as a JSON string are parsed; unparsable ones
+        become {"_raw": "..."} so the caller can report the error back to the model.
+        """
+        message = self._post({"model": self.model, "messages": messages, "tools": tools})
+        calls = []
+        for call in message.get("tool_calls") or []:
+            fn = call.get("function") or {}
+            args = fn.get("arguments") or {}
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args) if args.strip() else {}
+                except ValueError:
+                    args = {"_raw": args}
+            if not isinstance(args, dict):
+                args = {"_raw": str(args)}
+            calls.append(ToolCall(name=str(fn.get("name", "")), arguments=args))
+        return AssistantReply(
+            content=(message.get("content") or "").strip(), tool_calls=calls, message=message
+        )
+
+    def _post(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """POST to /api/chat and return the reply's "message" object."""
+        payload = {**payload, "stream": False, "options": self.options}  # one JSON reply, not a stream
         start = time.perf_counter()
         try:
             response = self._client.post("/api/chat", json=payload)
@@ -92,7 +136,9 @@ class OllamaClient:
 
         try:
             data = response.json()
-            content: str = data["message"]["content"]
+            message: dict[str, Any] = data["message"]
+            if not isinstance(message, dict) or not isinstance(message.get("content", ""), str):
+                raise TypeError("message is not an object with text content")
         except (ValueError, KeyError, TypeError) as e:
             raise LLMError(f"Unexpected reply from Ollama: {response.text[:200]}") from e
 
@@ -109,7 +155,7 @@ class OllamaClient:
                 "Prompt filled the whole context window (%d tokens): it was probably truncated",
                 self.options["num_ctx"],
             )
-        return content.strip()
+        return message
 
     def close(self) -> None:
         self._client.close()
