@@ -152,7 +152,11 @@ class ToolBox:
                     # category="fda_guidance" to almost every search, EU questions included.
                     {
                         "query": {"type": "string", "description": "what to look for, in plain words"},
-                        "doc_id": {"type": "string", "enum": ids, "description": "optional: only this document"},
+                        "doc_id": {
+                            "type": "string",
+                            "enum": ids,
+                            "description": "optional: only this document",
+                        },
                     },
                     self.search_documents,
                     required=("query",),
@@ -200,7 +204,9 @@ class ToolBox:
         collection; small models favour the first sources), then the rest in order of arrival."""
         return sorted(self.book.results, key=lambda r: r.doc_id != CATALOG_DOC_ID)
 
-    def execute(self, call: ToolCall, step: int, automatic: bool = False) -> tuple[ToolResult, ToolCallRecord]:
+    def execute(
+        self, call: ToolCall, step: int, automatic: bool = False
+    ) -> tuple[ToolResult, ToolCallRecord]:
         t0 = time.perf_counter()
         result = self._validate(call)
         if result is None:
@@ -239,12 +245,15 @@ class ToolBox:
 
     # ---------- the tools ----------
 
-    def search_documents(self, query: str, doc_id: str | None = None, category: str | None = None) -> ToolResult:
+    def search_documents(
+        self, query: str, doc_id: str | None = None, category: str | None = None
+    ) -> ToolResult:
         if doc_id and (error := self._check_doc_ids([doc_id])):
             return ToolResult(error, ok=False)
         if category and category not in self.catalog.categories():
             return ToolResult(
-                f"Error: unknown category {category!r}. Valid: {', '.join(self.catalog.categories())}.", ok=False
+                f"Error: unknown category {category!r}. Valid: {', '.join(self.catalog.categories())}.",
+                ok=False,
             )
         # Always strip document names from the query (they pull in cover pages, see catalog.py).
         # Filter priority: the model's doc_id, then documents named in the query, then category.

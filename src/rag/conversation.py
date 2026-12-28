@@ -143,9 +143,7 @@ class Conversation:
         """The last max_turns turns as (standalone question, answer) pairs."""
         return [(t.standalone, t.result.answer) for t in self.turns[-self.max_turns :]]
 
-    def ask(
-        self, question: str, top_k: int | None = None, where: dict[str, Any] | None = None
-    ) -> Turn:
+    def ask(self, question: str, top_k: int | None = None, where: dict[str, Any] | None = None) -> Turn:
         """Rewrite (if there is history), retrieve, answer, and remember the turn.
 
         Raises:

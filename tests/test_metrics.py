@@ -13,7 +13,9 @@ from retrieval.vector_store import SearchResult
 
 
 def r(doc: str, page: int) -> SearchResult:
-    return SearchResult(chunk_id=f"{doc}-p{page}", text="t", doc_id=doc, title="T", category="c", page=page, score=0.5)
+    return SearchResult(
+        chunk_id=f"{doc}-p{page}", text="t", doc_id=doc, title="T", category="c", page=page, score=0.5
+    )
 
 
 # ---------- retrieval metrics ----------

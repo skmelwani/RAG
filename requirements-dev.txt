@@ -1,0 +1,4 @@
+# Everything needed to run the tests and the linter (CI installs this).
+-r requirements.txt
+pytest==9.2.0                 # tests
+ruff==0.11.7                  # linter + formatter (config in pyproject.toml)

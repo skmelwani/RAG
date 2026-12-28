@@ -14,8 +14,9 @@ chromadb==1.5.9               # persistent vector database with an HNSW index
 # M3: generation with a local LLM
 httpx==0.28.1                 # HTTP client for the Ollama REST API (clear timeout/connection errors)
 
-# dev
-pytest==9.2.0                 # tests
-fastapi==0.170.0              # REST API (M8)
+# M8: API and UI
+fastapi==0.170.0              # REST API with Pydantic schemas
 uvicorn==0.54.0               # ASGI server for the API
-streamlit==1.69.0             # chat UI (M8)
+streamlit==1.69.0             # chat UI
+
+# Development tools (tests, linting) are in requirements-dev.txt.

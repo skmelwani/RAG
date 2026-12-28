@@ -86,6 +86,8 @@ def build_agent(settings: Settings, mode: str | None = None):  # -> agent.agent.
 
     catalog = build_catalog(settings)
     if catalog is None:
-        raise FileNotFoundError(f"No manifest at {settings.manifest_path}: the agent needs the document list.")
+        raise FileNotFoundError(
+            f"No manifest at {settings.manifest_path}: the agent needs the document list."
+        )
     pipeline = build_pipeline(settings, mode)
     return Agent(pipeline, pipeline.llm, catalog, max_steps=settings.agent_max_steps)
