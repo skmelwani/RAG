@@ -8,3 +8,4 @@ prompt.txt
 data/processed/
 .pytest_cache/
 .vscode/
+data/feedback.jsonl
