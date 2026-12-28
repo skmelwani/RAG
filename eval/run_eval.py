@@ -50,7 +50,10 @@ from evaluation.metrics import (  # noqa: E402
     percentile,
     recall_at_k,
 )
-from generation.llm import LLMError, OllamaClient  # noqa: E402
+from generation.llm import LLMError, LLMUnavailableError, OllamaClient  # noqa: E402
+from agent.agent import Agent, AgentAnswer  # noqa: E402
+from agent.catalog import DocumentNameFilter  # noqa: E402
+from rag.factory import build_catalog  # noqa: E402
 from rag.pipeline import RagPipeline  # noqa: E402
 from retrieval.embedder import Embedder  # noqa: E402
 from retrieval.reranker import CrossEncoderReranker  # noqa: E402
@@ -109,11 +112,22 @@ def evaluate_retrieval(
 
 
 def evaluate_answers(
-    questions: list[dict[str, Any]], pipeline: RagPipeline, judge: Judge | None
+    questions: list[dict[str, Any]], pipeline: RagPipeline | Agent, judge: Judge | None
 ) -> tuple[dict[str, float], dict[str, dict[str, Any]]]:
     per_q: dict[str, dict[str, Any]] = {}
     for q in tqdm(questions, desc="answering", unit="q"):
-        out = pipeline.answer(q["question"])
+        try:
+            out = pipeline.answer(q["question"])
+        except LLMUnavailableError:
+            raise  # Ollama is down: no point continuing
+        except LLMError as e:
+            # One bad generation (e.g. Ollama's "token repeat limit") must not end a long run.
+            # It counts as a failed answer: not answered, not refused, correctness 0.
+            logger.warning("%s: LLM error, counted as a failed answer: %s", q["id"], e)
+            per_q[q["id"]] = {"error": str(e), "answer": "", "refused": False, "citations": []}
+            if q["answerable"]:
+                per_q[q["id"]]["citation_hit"] = False
+            continue
         row: dict[str, Any] = {
             "answer": out.answer,
             "refused": out.refused,
@@ -122,6 +136,9 @@ def evaluate_answers(
             "warnings": out.warnings,
             "timings_ms": out.timings_ms,
         }
+        if isinstance(out, AgentAnswer):
+            row["tool_calls"] = [asdict(r) for r in out.tool_calls]
+            row["fallback"] = out.fallback
         if q["answerable"]:
             gold = gold_pages(q["sources"])
             row["citation_hit"] = (
@@ -140,7 +157,8 @@ def evaluate_answers(
 
     answerable = [q for q in questions if q["answerable"]]
     unanswerable = [q for q in questions if not q["answerable"]]
-    answered = [q for q in answerable if not per_q[q["id"]]["refused"]]
+    answered = [q for q in answerable if not per_q[q["id"]]["refused"] and "error" not in per_q[q["id"]]]
+    timed = [r for r in per_q.values() if "timings_ms" in r]
 
     def score(qid: str, key: str) -> float | None:
         v = per_q[qid].get(key)
@@ -154,14 +172,24 @@ def evaluate_answers(
             else float("nan")
         ),
         "citation_hit_rate": mean(float(per_q[q["id"]]["citation_hit"]) for q in answered),
-        "total_p50_ms": percentile([r["timings_ms"]["total"] for r in per_q.values()], 50),
-        "total_p95_ms": percentile([r["timings_ms"]["total"] for r in per_q.values()], 95),
+        "total_p50_ms": percentile([r["timings_ms"]["total"] for r in timed], 50),
+        "total_p95_ms": percentile([r["timings_ms"]["total"] for r in timed], 95),
+        "llm_errors": sum("error" in r for r in per_q.values()),
     }
+    agent_rows = [r for r in per_q.values() if "tool_calls" in r]
+    if agent_rows:
+        calls = [c for r in agent_rows for c in r["tool_calls"] if not c["automatic"]]
+        summary["agent_tool_calls_per_q"] = len(calls) / len(agent_rows)
+        summary["agent_invalid_call_rate"] = (
+            sum(not c["ok"] for c in calls) / len(calls) if calls else float("nan")
+        )
+        summary["agent_fallback_rate"] = sum(r["fallback"] is not None for r in agent_rows) / len(agent_rows)
     if judge:
         summary["faithfulness"] = mean(score(qid, "faithfulness") for qid in per_q)
         # A refused answerable question is simply wrong: score it 0, not "missing".
         summary["correctness"] = mean(
-            0.0 if per_q[q["id"]]["refused"] else score(q["id"], "correctness") for q in answerable
+            0.0 if per_q[q["id"]]["refused"] or "error" in per_q[q["id"]] else score(q["id"], "correctness")
+            for q in answerable
         )
         summary["judge_errors"] = sum(
             1
@@ -187,6 +215,8 @@ def rebuild_history() -> None:
     for row in rows:  # runs from before M5 had only dense retrieval and one question set
         row.setdefault("retrieval_mode", "dense")
         row.setdefault("question_set", "questions.jsonl")
+        row.setdefault("resolve_doc_names", False)  # before M7
+        row.setdefault("answerer", "rag")
     fields: list[str] = []
     for row in rows:
         fields += [k for k in row if k not in fields]
@@ -211,6 +241,7 @@ def main() -> None:
     parser.add_argument("--no-judge", action="store_true", help="generate answers but skip LLM-as-judge")
     parser.add_argument("--limit", type=int, help="only the first N questions (smoke test)")
     parser.add_argument("--label", default="", help="describes the run, e.g. 'baseline' or 'hybrid'")
+    parser.add_argument("--agent", action="store_true", help="answer with the M7 agent instead of plain RAG")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
@@ -234,7 +265,12 @@ def main() -> None:
         "hybrid_candidates": settings.hybrid_candidates,
         "rrf_k": settings.rrf_k,
         "reranker_model": settings.reranker_model if "hybrid_rerank" in modes else None,
+        "resolve_doc_names": settings.resolve_doc_names,
+        "answerer": "agent" if args.agent else "rag",
     }
+    catalog = build_catalog(settings)
+    if (settings.resolve_doc_names or args.agent) and catalog is None:
+        sys.exit(f"No manifest at {settings.manifest_path}: needed for document names and the agent.")
 
     embedder = Embedder(
         settings.embedding_model, device=settings.embedding_device, query_prefix=settings.query_prefix
@@ -270,11 +306,16 @@ def main() -> None:
                 rrf_k=settings.rrf_k,
                 reranker=reranker,
             )
+            if settings.resolve_doc_names:
+                retriever = DocumentNameFilter(retriever, catalog)
             summary, per_q = evaluate_retrieval(questions, retriever)
             if llm:
                 pipeline = RagPipeline(retriever, llm, top_k=settings.top_k, min_score=settings.min_score)
+                answerer: RagPipeline | Agent = pipeline
+                if args.agent:
+                    answerer = Agent(pipeline, llm, catalog, max_steps=settings.agent_max_steps)
                 try:
-                    answer_summary, answer_per_q = evaluate_answers(questions, pipeline, judge)
+                    answer_summary, answer_per_q = evaluate_answers(questions, answerer, judge)
                 except LLMError as e:
                     sys.exit(f"LLM error: {e}")
                 summary.update(answer_summary)

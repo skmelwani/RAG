@@ -11,6 +11,8 @@ python eval/run_eval.py --limit 5                 # smoke test
 python eval/run_eval.py --retrieval-only --modes dense bm25 hybrid hybrid_rerank   # compare retrieval modes
 python eval/run_eval.py --retrieval-only --questions eval/questions_paraphrased.jsonl
 python eval/run_followup_eval.py --modes dense hybrid_rerank   # follow-up rewriting (M6), ~1 min
+python eval/run_eval.py --chunk-sizes 256 --agent              # answer with the M7 agent instead of plain RAG
+python eval/run_agent_eval.py                                  # agent-only questions: tool choice + key facts
 ```
 
 Ollama must be running. Each run writes `results/<run_id>/` (summary and every answer, per chunk size)
@@ -233,4 +235,86 @@ retrieval for rewrites that keep the user's meaning. One rewrite still invents a
   definition page, even when filtered to that document, because the document's name in the query pulls in the cover
   pages. "How is software defined?" ranks the definition page 1st. Turning a document name into a filter and dropping
   it from the query is planned for M7 (agent tools).
+
+## M7: document filters and the agent
+
+### Document names become filters
+
+M6 showed that a document's name in a question hurts retrieval: "How does MDCG 2019-11 define software?" pulls in the
+cover pages that repeat the name. Now every search checks the question for document names
+([config/document_aliases.json](../config/document_aliases.json): "MDR", "MDCG 2019-11", "FDA AI guidance", ...),
+filters to those documents and removes the names from the search words (`RESOLVE_DOC_NAMES`, on by default).
+
+| chunks_256, hybrid_rerank | Recall@1 | Recall@5 | MRR@10 |
+|---|---|---|---|
+| M5 | 0.791 | 0.930 | 0.836 |
+| **M7 with document filters** | **0.860** | **1.000** | **0.917** |
+
+Run `20261228-190854`. 9 of 43 questions name a document; none got worse, and q027, q033 and q036 (never found
+before) are now found. The paraphrased set is unchanged (its questions name no documents). Caveat: the aliases were
+written by the same person who wrote the questions, so new phrasings ("the European regulation") will not be caught.
+
+End-to-end (run `20261228-191418`, plain RAG; recorded commit 95f32f4 because the run started a minute before the M7
+code was committed, but it ran the M7 code):
+
+| | M5 | M7 plain RAG |
+|---|---|---|
+| answered_rate | 1.000 | 1.000 |
+| refusal_accuracy | 1.000 | 1.000 |
+| citation_hit_rate | 0.791 | **0.860** |
+| faithfulness / correctness (judge) | 0.814 / 0.814 | 0.860 / 0.860 |
+| total p50 | 8.2 s | 13.7 s (heavy swapping during this run; retrieval itself is 0.65 s) |
+
+### The agent
+
+`scripts/agent.py` / `src/agent/`: the LLM picks tools (`search_documents`, `list_documents`, `get_metadata`,
+`compare_documents`), the code runs them (at most `AGENT_MAX_STEPS` rounds, repeated calls refused, every call logged),
+and the answer is written from all collected sources by the same grounded prompt as plain RAG.
+
+**First version: worse than plain RAG.** On the 50 questions (run `20261228-193606`) it answered 36/43 (plain RAG 43/43),
+citation hit rate 0.611 (0.860), correctness 0.628 (0.860). Reading the tool calls showed why: the 3B model added
+`category: "fda_guidance"` to almost every search, EU questions included, which filtered out the document with the
+answer; it also called `get_metadata` for content questions ("From which date does the MDR apply?") and
+`compare_documents` for single-document questions.
+
+**Fix: the agent adds evidence, it never replaces it.**
+- The code searches the user's question first (exactly the plain-RAG search) and shows the results to the model;
+  the model's tool calls can only add sources.
+- The `category` filter is no longer offered to the model (document names already become filters in code).
+- If the model chose only catalog tools, the answer is written from the catalog facts alone (document text mentioned
+  an older 2014 guidance and the model reported that date); if that is refused, it is retried with all sources.
+- Repeated calls are detected after dropping ignored arguments.
+
+### Results
+
+Agent-only questions ([questions_agent.jsonl](questions_agent.jsonl): versions, dates, URLs, comparisons, a named
+document), run `20261228-201257`: right tool 9/10, answer contains the key fact 10/10, invalid calls 5%.
+These fixes were tuned while looking at this set, so the 50-question run below is the independent check.
+
+The 50 questions (run `20261228-201829`), chunks_256:
+
+| | plain RAG (M7) | agent, first version | **agent, final** |
+|---|---|---|---|
+| answered_rate | 1.000 | 0.837 | **1.000** |
+| refusal_accuracy | 1.000 | 1.000 | 1.000 |
+| citation_hit_rate | 0.860 | 0.611 | 0.814 |
+| faithfulness / correctness (judge) | 0.860 / 0.860 | 0.750 / 0.628 | 0.881 / 0.837 |
+| total p50 | 13.7 s | 17.1 s | 14.6 s |
+| model's own tool calls per question | - | 1.0 | 1.0 |
+| invalid tool calls | - | 0% | 25% |
+
+- **On ordinary questions the agent now matches plain RAG within noise** (citations: 3 questions worse, 1 better;
+  one question is 2.3 points). It is not better on them: the plain-RAG search already finds the right page for all
+  43, so extra tool calls can only add distractors. Its value is the questions plain RAG cannot answer
+  (collection metadata, comparisons). **Plain RAG stays the default** for `/query` and `/chat`; the agent is `/agent`.
+- **25% of the model's own tool calls are invalid** but harmless: they are caught and reported back, and the initial
+  sources remain. The patterns: source numbers passed as a document id (`doc_id: "[1]"`) and `compare_documents`
+  with a single document. The model also calls a tool on 49 of 50 questions although it is told to reply DONE when
+  the shown results suffice, which costs about 1-5 s per question.
+- **Robustness:** Ollama sometimes aborts a generation ("token repeat limit reached", a 3B model looping). The
+  evaluation now records that question as a failed answer (or a judge error) instead of ending the run; in this run
+  it hit the judge once.
+
+**Lesson:** with a small model, letting the LLM *decide* is risky when its decision can *remove* evidence. Tools that
+only add information (and code that guarantees the plain-RAG baseline) make the agent safe to use.
 

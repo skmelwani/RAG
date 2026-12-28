@@ -40,7 +40,8 @@ class Citation:
     chunk_id: str
 
     def label(self) -> str:
-        return f"[{self.number}] {self.title}, p. {self.page}"
+        # page 0 = not a page of a PDF (e.g. the agent's document catalog)
+        return f"[{self.number}] {self.title}" + (f", p. {self.page}" if self.page else "")
 
 
 @dataclass
@@ -110,7 +111,19 @@ class RagPipeline:
         t0 = time.perf_counter()
         results = self.retriever.retrieve(question, k=k, where=where)
         timings["retrieval"] = (time.perf_counter() - t0) * 1000
+        return self.answer_from_sources(question, results, timings)
 
+    def answer_from_sources(
+        self,
+        question: str,
+        results: list[SearchResult],
+        timings: dict[str, float] | None = None,
+    ) -> RagAnswer:
+        """Refuse or generate a cited answer from already-retrieved `results`.
+
+        Used by answer() and by the agent, which collects sources with tools.
+        """
+        timings = dict(timings or {})
         # Refuse BEFORE the LLM when retrieval found nothing useful:
         # faster, and a model that is never called cannot hallucinate.
         if not results:
@@ -125,7 +138,7 @@ class RagPipeline:
         t1 = time.perf_counter()
         text = self.llm.chat(build_messages(question, results))
         timings["generation"] = (time.perf_counter() - t1) * 1000
-        timings["total"] = timings["retrieval"] + timings["generation"]
+        timings["total"] = sum(v for key, v in timings.items() if key != "total")
 
         if is_refusal(text):
             return self._refusal(question, "llm", results, timings)

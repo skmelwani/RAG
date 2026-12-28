@@ -1,0 +1,16 @@
+{
+  "run_id": "20261228-191346",
+  "label": "m7-agent",
+  "git_commit": "95f32f4",
+  "llm_model": "llama3.2:3b",
+  "n": 10,
+  "tool_accuracy": 1.0,
+  "answer_accuracy": 1.0,
+  "fallback_rate": 0.0,
+  "invalid_call_rate": 0.0,
+  "total_p50_ms": 9174.475750522106,
+  "total_p95_ms": 34311.79785202258,
+  "answer_accuracy_catalog": 1.0,
+  "answer_accuracy_compare": 1.0,
+  "answer_accuracy_search": 1.0
+}

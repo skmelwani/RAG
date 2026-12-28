@@ -17,7 +17,7 @@ import logging
 from dataclasses import dataclass
 from typing import Protocol
 
-from generation.llm import Message
+from generation.llm import LLMError, LLMUnavailableError, Message
 from retrieval.vector_store import SearchResult
 
 logger = logging.getLogger(__name__)
@@ -76,7 +76,7 @@ class Judge:
             {"role": "system", "content": FAITHFULNESS_PROMPT},
             {"role": "user", "content": f"SOURCES:\n{context}\n\nANSWER:\n{answer}"},
         ]
-        return parse_verdict(self.llm.chat(messages, json_mode=True), FAITHFULNESS_SCORES)
+        return self._ask(messages, FAITHFULNESS_SCORES)
 
     def correctness(self, question: str, reference: str, answer: str) -> Verdict:
         messages: list[Message] = [
@@ -86,4 +86,16 @@ class Judge:
                 "content": f"QUESTION: {question}\n\nREFERENCE: {reference}\n\nANSWER: {answer}",
             },
         ]
-        return parse_verdict(self.llm.chat(messages, json_mode=True), CORRECTNESS_SCORES)
+        return self._ask(messages, CORRECTNESS_SCORES)
+
+    def _ask(self, messages: list[Message], scores: dict[str, float]) -> Verdict:
+        """One judge call. A failed generation (e.g. Ollama's "token repeat limit") becomes a
+        judge error (label None), like an unparseable reply, instead of ending the run."""
+        try:
+            raw = self.llm.chat(messages, json_mode=True)
+        except LLMUnavailableError:
+            raise
+        except LLMError as e:
+            logger.warning("Judge LLM call failed: %s", e)
+            return Verdict(None, None, f"judge LLM error: {e}")
+        return parse_verdict(raw, scores)

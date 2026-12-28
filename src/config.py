@@ -68,6 +68,9 @@ class Settings:
     llm_num_ctx: int  # context window in tokens; Ollama silently cuts longer prompts
     llm_timeout: float  # seconds to wait for an answer (first call also loads the model)
     chat_history_turns: int  # previous turns used to rewrite a follow-up question
+    resolve_doc_names: bool  # a document named in a question ("MDR") becomes a search filter
+    document_aliases_path: Path  # names people use for each document (JSON, tracked in git)
+    agent_max_steps: int  # tool-calling rounds before the agent must answer
     log_level: str
 
 
@@ -100,5 +103,8 @@ def get_settings() -> Settings:
         llm_num_ctx=_int("LLM_NUM_CTX", 4096),
         llm_timeout=_float("LLM_TIMEOUT", 120.0),
         chat_history_turns=_int("CHAT_HISTORY_TURNS", 3),
+        resolve_doc_names=os.getenv("RESOLVE_DOC_NAMES", "true").strip().lower() in ("1", "true", "yes"),
+        document_aliases_path=_path("DOCUMENT_ALIASES", "config/document_aliases.json"),
+        agent_max_steps=_int("AGENT_MAX_STEPS", 4),
         log_level=os.getenv("LOG_LEVEL", "INFO"),
     )

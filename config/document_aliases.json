@@ -1,0 +1,8 @@
+{
+  "_comment": "Names users type for each document (case-insensitive, whole words). Used by the agent's search tool to turn a document name into a filter. Keys are doc_ids from data/manifest.csv.",
+  "fda_cybersecurity_2025": ["FDA cybersecurity guidance", "premarket cybersecurity guidance"],
+  "fda_ai_software_draft_2025": ["FDA AI guidance", "AI guidance", "AI-enabled device software functions guidance"],
+  "fda_software_webinar_2023": ["software webinar", "FDA software webinar"],
+  "eu_mdr_2017_745": ["Regulation (EU) 2017/745", "EU MDR", "MDR", "2017/745"],
+  "mdcg_2019_11": ["MDCG 2019-11", "MDCG guidance"]
+}
