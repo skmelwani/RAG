@@ -16,3 +16,6 @@ httpx==0.28.1                 # HTTP client for the Ollama REST API (clear timeo
 
 # dev
 pytest==9.2.0                 # tests
+fastapi==0.170.0              # REST API (M8)
+uvicorn==0.54.0               # ASGI server for the API
+streamlit==1.69.0             # chat UI (M8)
