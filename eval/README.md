@@ -10,6 +10,7 @@ python eval/run_eval.py --label baseline          # full run: retrieval + answer
 python eval/run_eval.py --limit 5                 # smoke test
 python eval/run_eval.py --retrieval-only --modes dense bm25 hybrid hybrid_rerank   # compare retrieval modes
 python eval/run_eval.py --retrieval-only --questions eval/questions_paraphrased.jsonl
+python eval/run_followup_eval.py --modes dense hybrid_rerank   # follow-up rewriting (M6), ~1 min
 ```
 
 Ollama must be running. Each run writes `results/<run_id>/` (summary and every answer, per chunk size)
@@ -172,4 +173,64 @@ off a 16-byte boundary, and PyTorch's CPU matrix multiply returned garbage on th
 weights after loading fixes it (`_copy_weights_to_aligned_memory` in `src/retrieval/reranker.py`), and
 `scores()` now raises if any score is not finite. Without that check, the reranker would have produced a
 meaningless order with no error, and the only symptom would have been worse metrics.
+
+## M6: follow-up questions
+
+`scripts/chat.py` keeps a conversation. Before searching, a follow-up such as "When is the enhanced one required?"
+is rewritten by the LLM into a standalone question ("When is the Enhanced Documentation Level required?") using the
+last 3 turns (`CHAT_HISTORY_TURNS`). Only retrieval needs this: the answer step gets the standalone question and the
+sources, as in single-question RAG. Code: `src/rag/conversation.py`.
+
+### The test set
+
+[questions_followup.jsonl](questions_followup.jsonl) has 10 two-turn conversations. The first turn is a question
+from `questions.jsonl` with its reference answer (fixed, so runs are comparable). The follow-up only makes sense with
+that history, and its gold pages come from another question in `questions.jsonl` that was already checked by hand.
+Each follow-up is searched four ways:
+
+| Variant | Query |
+|---|---|
+| raw | the follow-up as typed |
+| concat | previous question + follow-up (the naive approach without an LLM) |
+| rewrite | the LLM's standalone rewrite |
+| ideal | a hand-written standalone question: the upper bound |
+
+### Results (chunks_256, run `20261228-132513`)
+
+| Variant | dense Recall@5 | dense MRR | hybrid_rerank Recall@5 | hybrid_rerank MRR |
+|---|---|---|---|---|
+| raw | 0.7 | 0.51 | 0.8 | 0.70 |
+| concat | 0.4 | 0.23 | 0.6 | 0.51 |
+| **rewrite** | 0.6 | 0.39 | **0.9** | **0.75** |
+| ideal | 0.8 | 0.58 | 1.0 | 0.85 |
+
+Rewrite latency: p50 1.8 s, p95 2.9 s (llama3.2:3b), on follow-ups only.
+
+- **With the default retriever, rewriting helps** (0.8 to 0.9) and closes half the gap to the ideal question.
+  With 10 conversations each one is worth 0.1, so treat this as a direction, not a precise number.
+- **Pasting the previous question in front is worse than doing nothing.** The earlier topic dominates the query
+  and pulls in the earlier question's pages.
+- **Raw follow-ups already do well** because several still contain the key term ("data drift", "heartbeat").
+  A harder set, with more "it" and "that one", would show a bigger gap.
+- **The remaining miss is a reasoning step:** "the higher of the two levels" needs the model to know that Enhanced
+  is higher than Basic. The 3B model writes "the higher of the two documentation levels" and retrieval misses.
+
+### The rewrite prompt, two versions
+
+The first prompt (run `20261228-132354`) scored slightly higher (hybrid_rerank MRR 0.78, dense Recall@5 0.9), but by
+reading the rewrites, it often **copied facts from the previous answer into the question**: "Is software that monitors
+vital parameters classified as Class IIa by default?" instead of "How is it classified?". The extra words helped
+retrieval, but they change the question, and the answer step then answers the changed question. The current prompt
+forbids copying facts and yes/no conversions and has one example (not from the test set). It gives up a little
+retrieval for rewrites that keep the user's meaning. One rewrite still invents a detail (f02 mentions an
+"FD&C Act section"), which is why `chat.py` always shows what was searched.
+
+### Known limitations
+
+- **Vague first questions are not refused.** "Is it mandatory?" with no history has nothing to rewrite against and
+  is answered from whatever ranks highest. A check for unresolved references is a possible future step.
+- **q036 is a retrieval problem, not a prompt problem.** "How does MDCG 2019-11 define software?" misses the
+  definition page, even when filtered to that document, because the document's name in the query pulls in the cover
+  pages. "How is software defined?" ranks the definition page 1st. Turning a document name into a filter and dropping
+  it from the query is planned for M7 (agent tools).
 
