@@ -24,12 +24,17 @@ def test_dot_leaders_removed():
 
 def test_repeated_headers_and_page_numbers_removed():
     pages = make_pages(
-        [f"Contains Nonbinding Recommendations\nUnique content {w}.\n{i}" for i, w in
-         enumerate(["alpha", "beta", "gamma", "delta"], start=1)]
+        [
+            f"Contains Nonbinding Recommendations\nUnique content {w}.\n{i}"
+            for i, w in enumerate(["alpha", "beta", "gamma", "delta"], start=1)
+        ]
     )
     cleaned = clean_pages(pages)
     assert [p.text for p in cleaned] == [
-        "Unique content alpha.", "Unique content beta.", "Unique content gamma.", "Unique content delta."
+        "Unique content alpha.",
+        "Unique content beta.",
+        "Unique content gamma.",
+        "Unique content delta.",
     ]
 
 
@@ -47,7 +52,9 @@ def test_line_numbers_only_stripped_when_asked():
     # Different words per page, so the header detector doesn't remove them.
     pages = make_pages(["See Article 115", "Annex VIII rule 11", "Recital 19 and 20"])
     assert [p.text for p in clean_pages(pages)] == [
-        "See Article 115", "Annex VIII rule 11", "Recital 19 and 20"
+        "See Article 115",
+        "Annex VIII rule 11",
+        "Recital 19 and 20",
     ]
 
 

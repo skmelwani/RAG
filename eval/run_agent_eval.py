@@ -68,8 +68,10 @@ def main() -> None:
             "total_ms": out.timings_ms.get("total", 0.0),
         }
         rows.append(row)
-        print(f"{q['id']} tool_ok={row['tool_ok']!s:5} answer_ok={row['answer_ok']!s:5} "
-              f"tools={chosen} {row['total_ms'] / 1000:.1f}s")
+        print(
+            f"{q['id']} tool_ok={row['tool_ok']!s:5} answer_ok={row['answer_ok']!s:5} "
+            f"tools={chosen} {row['total_ms'] / 1000:.1f}s"
+        )
 
     summary = {
         "run_id": datetime.now().strftime("%Y%m%d-%H%M%S"),
@@ -96,7 +98,9 @@ def main() -> None:
     with (out_dir / "agent_per_question.jsonl").open("w", encoding="utf-8") as f:
         for row in rows:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
-    print(json.dumps({k: v for k, v in summary.items() if k not in ("run_id", "label", "git_commit")}, indent=2))
+    print(
+        json.dumps({k: v for k, v in summary.items() if k not in ("run_id", "label", "git_commit")}, indent=2)
+    )
     print(f"Details: {out_dir.relative_to(ROOT)}/")
 
 

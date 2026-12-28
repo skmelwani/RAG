@@ -85,9 +85,7 @@ def get_settings() -> Settings:
         # CPU by default: PyTorch's Apple GPU backend crashes on macOS 14.
         embedding_device=os.getenv("EMBEDDING_DEVICE", "cpu"),
         embedding_batch_size=_int("EMBEDDING_BATCH_SIZE", 32),
-        query_prefix=os.getenv(
-            "QUERY_PREFIX", "Represent this sentence for searching relevant passages: "
-        ),
+        query_prefix=os.getenv("QUERY_PREFIX", "Represent this sentence for searching relevant passages: "),
         chunk_size=_int("CHUNK_SIZE", 256),
         chunk_overlap=_int("CHUNK_OVERLAP", 40),
         top_k=_int("TOP_K", 5),

@@ -77,9 +77,7 @@ def matches_where(metadata: dict[str, Any], where: dict[str, Any] | None) -> boo
 class VectorStore:
     """One Chroma collection holding the chunks of one chunk size."""
 
-    def __init__(
-        self, path: Path, collection_name: str, embedding_model: str, reset: bool = False
-    ) -> None:
+    def __init__(self, path: Path, collection_name: str, embedding_model: str, reset: bool = False) -> None:
         # PersistentClient saves to disk (data/chroma/): no server needed,
         # and the index survives restarts. Telemetry off: we run offline.
         self.client = chromadb.PersistentClient(
@@ -163,7 +161,9 @@ class VectorStore:
                 page=int(meta["page"]),
                 score=0.0,
             )
-            for chunk_id, text, meta in zip(records["ids"], records["documents"], records["metadatas"])
+            for chunk_id, text, meta in zip(
+                records["ids"], records["documents"], records["metadatas"], strict=True
+            )
         ]
         embeddings = np.asarray(records["embeddings"], dtype=np.float32)
         return chunks, embeddings
@@ -197,5 +197,6 @@ class VectorStore:
                 result["documents"][0],
                 result["metadatas"][0],
                 result["distances"][0],
+                strict=True,
             )
         ]

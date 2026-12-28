@@ -40,6 +40,8 @@ from tqdm import tqdm
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from agent.agent import Agent, AgentAnswer  # noqa: E402
+from agent.catalog import DocumentNameFilter  # noqa: E402
 from config import get_settings  # noqa: E402
 from evaluation.judge import Judge  # noqa: E402
 from evaluation.metrics import (  # noqa: E402
@@ -51,8 +53,6 @@ from evaluation.metrics import (  # noqa: E402
     recall_at_k,
 )
 from generation.llm import LLMError, LLMUnavailableError, OllamaClient  # noqa: E402
-from agent.agent import Agent, AgentAnswer  # noqa: E402
-from agent.catalog import DocumentNameFilter  # noqa: E402
 from rag.factory import build_catalog  # noqa: E402
 from rag.pipeline import RagPipeline  # noqa: E402
 from retrieval.embedder import Embedder  # noqa: E402
@@ -324,8 +324,13 @@ def main() -> None:
 
             with (run_dir / f"per_question_{chunk_size}_{mode}.jsonl").open("w", encoding="utf-8") as f:
                 for q in questions:
-                    f.write(json.dumps({"id": q["id"], "question": q["question"], **per_q.get(q["id"], {})},
-                                       ensure_ascii=False) + "\n")
+                    f.write(
+                        json.dumps(
+                            {"id": q["id"], "question": q["question"], **per_q.get(q["id"], {})},
+                            ensure_ascii=False,
+                        )
+                        + "\n"
+                    )
             rows.append({**config, "chunk_size": chunk_size, "retrieval_mode": mode, **summary})
 
     (run_dir / "summary.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")

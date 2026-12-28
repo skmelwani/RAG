@@ -141,4 +141,3 @@ class DocumentNameFilter:
             return self.inner.retrieve(query, k=k, where=where)
         resolved = self.catalog.resolve(query)
         return self.inner.retrieve(resolved.query, k=k, where=doc_filter(resolved.doc_ids))
-

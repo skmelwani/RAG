@@ -36,8 +36,11 @@ def api(method: str, path: str, **kwargs: Any) -> dict[str, Any] | None:
         st.error(f"Cannot reach the API at {API_URL}: {e}")
         return None
     if r.status_code != 200:
-        detail = r.json().get("detail", r.text) if r.headers.get("content-type", "").startswith(
-            "application/json") else r.text
+        detail = (
+            r.json().get("detail", r.text)
+            if r.headers.get("content-type", "").startswith("application/json")
+            else r.text
+        )
         st.error(f"API error {r.status_code}: {detail}")
         return None
     return r.json()
@@ -67,8 +70,11 @@ def show_answer(msg: dict[str, Any], index: int) -> None:
             for t in data["tool_calls"]:
                 status = "ok" if t["ok"] else f"error: {t['error']}"
                 auto = " (automatic)" if t["automatic"] else ""
-                st.code(f"{t['step']}. {t['name']}{auto} {t['arguments']} -> {t['n_sources']} sources, "
-                        f"{t['ms']:.0f} ms, {status}", language=None)
+                st.code(
+                    f"{t['step']}. {t['name']}{auto} {t['arguments']} -> {t['n_sources']} sources, "
+                    f"{t['ms']:.0f} ms, {status}",
+                    language=None,
+                )
             if data.get("fallback"):
                 st.caption(f"Fallback used: {data['fallback']}")
     t = data["timings_ms"]
@@ -80,10 +86,17 @@ def show_answer(msg: dict[str, Any], index: int) -> None:
     up, down, _ = st.columns([1, 1, 10])
     for col, rating, icon in ((up, "up", "👍"), (down, "down", "👎")):
         if col.button(icon, key=f"{rating}-{index}"):
-            sent = api("POST", "/feedback", json={
-                "question": data["question"], "answer": data["answer"], "rating": rating,
-                "endpoint": msg["endpoint"], "session_id": st.session_state.get("session_id"),
-            })
+            sent = api(
+                "POST",
+                "/feedback",
+                json={
+                    "question": data["question"],
+                    "answer": data["answer"],
+                    "rating": rating,
+                    "endpoint": msg["endpoint"],
+                    "session_id": st.session_state.get("session_id"),
+                },
+            )
             if sent:
                 msg["feedback"] = rating
                 st.rerun()
@@ -104,8 +117,10 @@ with st.sidebar:
     health = api("GET", "/health")
     if health:
         icon = "🟢" if health["status"] == "ok" else "🟠"
-        st.caption(f"{icon} API {health['status']} · Ollama {'up' if health['ollama'] else 'down'} · "
-                   f"{health['llm_model']} · {health['index_chunks']} chunks · {health['retrieval_mode']}")
+        st.caption(
+            f"{icon} API {health['status']} · Ollama {'up' if health['ollama'] else 'down'} · "
+            f"{health['llm_model']} · {health['index_chunks']} chunks · {health['retrieval_mode']}"
+        )
 
 st.session_state.setdefault("messages", [])
 st.session_state.setdefault("session_id", None)

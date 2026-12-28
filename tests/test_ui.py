@@ -10,15 +10,36 @@ from streamlit.testing.v1 import AppTest
 
 UI = str(Path(__file__).resolve().parents[1] / "ui" / "app.py")
 
-HEALTH = {"status": "ok", "ollama": True, "llm_model": "m", "index_chunks": 3,
-          "retrieval_mode": "hybrid_rerank", "models_loaded": True}
+HEALTH = {
+    "status": "ok",
+    "ollama": True,
+    "llm_model": "m",
+    "index_chunks": 3,
+    "retrieval_mode": "hybrid_rerank",
+    "models_loaded": True,
+}
 ANSWER = {
-    "question": "Is it mandatory?", "answer": "Yes [1].", "refused": False, "refusal_reason": None,
+    "question": "Is it mandatory?",
+    "answer": "Yes [1].",
+    "refused": False,
+    "refusal_reason": None,
     "citations": [{"number": 1, "title": "Cyber", "page": 20, "doc_id": "d", "label": "[1] Cyber, p. 20"}],
-    "sources": [{"number": 1, "title": "Cyber", "page": 20, "doc_id": "d", "category": "c", "score": 0.81,
-                 "text": "SBOM text"}],
-    "warnings": [], "timings_ms": {"total": 1500.0},
-    "session_id": "s1", "standalone_question": "Is an SBOM mandatory?", "rewritten": True,
+    "sources": [
+        {
+            "number": 1,
+            "title": "Cyber",
+            "page": 20,
+            "doc_id": "d",
+            "category": "c",
+            "score": 0.81,
+            "text": "SBOM text",
+        }
+    ],
+    "warnings": [],
+    "timings_ms": {"total": 1500.0},
+    "session_id": "s1",
+    "standalone_question": "Is an SBOM mandatory?",
+    "rewritten": True,
 }
 
 
@@ -26,6 +47,7 @@ def fake_api(calls):
     def request(method, url, **kwargs):
         calls.append((method, url, kwargs.get("json")))
         return httpx.Response(200, json=HEALTH if url.endswith("/health") else ANSWER)
+
     return request
 
 
