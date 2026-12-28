@@ -141,11 +141,18 @@ def test_search_uses_model_doc_id_and_strips_names(catalog):
     assert retriever.calls[-1] == ("software", 5, {"doc_id": "mdcg"})
 
 
-def test_search_name_in_query_beats_category(catalog):
+def test_search_name_in_query_becomes_filter(catalog):
     box, retriever = toolbox(catalog)
     box.execute(ToolCall("search_documents", {"query": "How does MDCG 2019-11 define software?",
                                               "category": "eu_guidance"}), 1)
     assert retriever.calls[-1] == ("How does define software?", 5, {"doc_id": "mdcg"})
+
+
+def test_model_category_filter_is_ignored(catalog):
+    box, retriever = toolbox(catalog)
+    result, _ = box.execute(ToolCall("search_documents", {"query": "classification rules", "category": "fda_guidance"}), 1)
+    assert result.ok and retriever.calls[-1][2] is None
+    assert "category" not in box.tools["search_documents"].parameters
 
 
 def test_search_treats_none_strings_as_missing(catalog):
@@ -160,7 +167,6 @@ def test_search_treats_none_strings_as_missing(catalog):
         (ToolCall("delete_everything", {}), "unknown tool"),
         (ToolCall("search_documents", {}), "needs: query"),
         (ToolCall("search_documents", {"query": "x", "doc_id": "made_up"}), "unknown doc_id"),
-        (ToolCall("search_documents", {"query": "x", "category": "made_up"}), "unknown category"),
         (ToolCall("get_metadata", {"doc_id": "nope"}), "unknown doc_id"),
         (ToolCall("compare_documents", {"topic": "x", "doc_ids": ["mdcg"]}), "at least two"),
         (ToolCall("search_documents", {"_raw": "{bad"}), "not valid JSON"),
@@ -202,28 +208,30 @@ def test_source_book_numbers_globally_without_duplicates():
 # ---------- agent loop ----------
 
 
-def test_agent_runs_tools_then_answers_from_collected_sources(catalog):
+def test_agent_starts_with_plain_rag_search_and_shows_it_to_the_model(catalog):
+    agent, retriever, llm = make_agent(catalog, steps=[])
+    out = agent.answer("What is an SBOM?")
+    assert retriever.calls[0] == ("What is an SBOM?", 5, None)
+    assert out.tool_calls[0].automatic and out.tool_calls[0].step == 0
+    first_prompt = llm.tool_messages[0][1]["content"]
+    assert first_prompt.startswith("What is an SBOM?") and "[1]" in first_prompt
+    assert not out.refused and out.fallback is None and out.steps == 0
+
+
+def test_model_tools_add_sources_after_the_initial_ones(catalog):
     agent, retriever, llm = make_agent(catalog, steps=[[ToolCall("search_documents", {"query": "sbom"})]])
     out = agent.answer("What is an SBOM?")
-    assert not out.refused and out.fallback is None and out.steps == 1
-    assert [r.name for r in out.tool_calls] == ["search_documents"]
-    assert out.citations[0].number == 1 and out.sources == out.sources[:2]
+    assert out.steps == 1 and [r.automatic for r in out.tool_calls] == [True, False]
+    assert [s.page for s in out.sources] == [1, 1, 2, 2]  # initial search first, then the model's
     assert "agent" in out.timings_ms and "generation" in out.timings_ms
     # The tool result was fed back to the model before its next decision.
-    assert llm.tool_messages[1][-1]["role"] == "tool" and "[1]" in llm.tool_messages[1][-1]["content"]
+    assert llm.tool_messages[1][-1]["role"] == "tool" and "[3]" in llm.tool_messages[1][-1]["content"]
 
 
-def test_no_tool_call_triggers_automatic_search(catalog):
-    agent, retriever, _ = make_agent(catalog, steps=[])
-    out = agent.answer("What is an SBOM?")
-    assert out.fallback == "default_search"
-    assert out.tool_calls[0].automatic and retriever.calls[0][0] == "What is an SBOM?"
-
-
-def test_only_failing_calls_also_trigger_automatic_search(catalog):
+def test_failing_model_calls_keep_the_initial_sources(catalog):
     agent, _, _ = make_agent(catalog, steps=[[ToolCall("search_documents", {"query": "x", "doc_id": "bad"})]])
     out = agent.answer("q")
-    assert [r.ok for r in out.tool_calls] == [False, True] and out.fallback == "default_search"
+    assert [r.ok for r in out.tool_calls] == [True, False] and not out.refused
 
 
 def test_max_steps_bounds_the_loop(catalog):
@@ -235,10 +243,11 @@ def test_max_steps_bounds_the_loop(catalog):
 
 def test_repeated_identical_call_is_not_executed_twice(catalog):
     call = ToolCall("search_documents", {"query": "sbom"})
-    agent, retriever, llm = make_agent(catalog, steps=[[call], [call]])
+    agent, retriever, llm = make_agent(catalog, steps=[[call], [call], [ToolCall("search_documents", {"query": "q"})]])
     out = agent.answer("q")
-    assert len(retriever.calls) == 1 and len(out.tool_calls) == 1
+    assert len(retriever.calls) == 2 and len(out.tool_calls) == 2  # initial search + one "sbom"
     assert "already made this call" in llm.tool_messages[2][-1]["content"]
+    assert "already made this call" in llm.tool_messages[3][-1]["content"]  # same as the initial search
 
 
 def test_low_scores_are_refused_before_generation(catalog):
@@ -252,10 +261,10 @@ def test_llm_refusal_is_detected(catalog):
     assert agent.answer("q").refusal_reason == "llm"
 
 
-def test_tool_calling_error_falls_back_to_plain_rag(catalog):
+def test_tool_calling_error_answers_from_the_initial_search(catalog):
     agent, retriever, _ = make_agent(catalog, error=LLMError("model does not support tools"))
     out = agent.answer("What is an SBOM?")
-    assert out.fallback == "plain_rag" and not out.refused and retriever.calls
+    assert out.fallback == "plain_rag" and not out.refused and len(retriever.calls) == 1
 
 
 def test_unavailable_llm_is_raised(catalog):
@@ -313,3 +322,39 @@ def test_chat_tools_parses_tool_calls():
 def test_chat_tools_plain_text_reply():
     reply = client_replying({"role": "assistant", "content": " DONE "}).chat_tools([], [{"type": "function"}])
     assert reply.content == "DONE" and reply.tool_calls == []
+
+
+def test_catalog_only_questions_are_answered_from_catalog_facts(catalog):
+    agent, _, _ = make_agent(catalog, steps=[[ToolCall("get_metadata", {"doc_id": "fda_ai"})]])
+    out = agent.answer("Is the FDA AI guidance a draft?")
+    assert [s.doc_id for s in out.sources] == ["catalog"]
+
+
+class RefuseFirstLLM(ScriptedLLM):
+    """Refuses the first answer prompt, answers the second (catalog attempt -> full retry)."""
+
+    def __init__(self, steps):
+        super().__init__(steps)
+        self.answers = 0
+
+    def chat(self, messages):
+        self.answers += 1
+        return REFUSAL if self.answers == 1 else "From the text [2]."
+
+
+def test_refused_catalog_attempt_retries_with_all_sources_catalog_first(catalog):
+    llm = RefuseFirstLLM([[ToolCall("get_metadata", {"doc_id": "eu_mdr"})]])
+    agent = Agent(RagPipeline(RecordingRetriever(), llm, top_k=5, min_score=0.5), llm, catalog)
+    out = agent.answer("From which date does the MDR apply?")
+    assert not out.refused and llm.answers == 2
+    assert out.sources[0].doc_id == "catalog" and len(out.sources) == 3
+    assert "catalog_attempt" in out.timings_ms
+
+
+def test_calls_differing_only_in_ignored_arguments_are_duplicates(catalog):
+    steps = [[ToolCall("list_documents", {})], [ToolCall("list_documents", {"doc_id": "mdcg"})]]
+    agent, _, llm = make_agent(catalog, steps=steps)
+    out = agent.answer("Which documents do you have?")
+    assert [r.name for r in out.tool_calls] == ["search_documents", "list_documents"]
+    assert "already made this call" in llm.tool_messages[2][-1]["content"]
+

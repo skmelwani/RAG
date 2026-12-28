@@ -141,17 +141,18 @@ class ToolBox:
         self.catalog = catalog
         self.book = book
         self.top_k = top_k
-        ids, cats = catalog.ids(), catalog.categories()
+        ids = catalog.ids()
         self.tools: dict[str, Tool] = {
             t.name: t
             for t in [
                 Tool(
                     "search_documents",
                     "Search the text of the regulatory documents. Use doc_id to search only one document.",
+                    # No category filter: in the M7 evaluation the 3B model added
+                    # category="fda_guidance" to almost every search, EU questions included.
                     {
                         "query": {"type": "string", "description": "what to look for, in plain words"},
                         "doc_id": {"type": "string", "enum": ids, "description": "optional: only this document"},
-                        "category": {"type": "string", "enum": cats, "description": "optional: only this category"},
                     },
                     self.search_documents,
                     required=("query",),
@@ -184,6 +185,20 @@ class ToolBox:
 
     def schemas(self) -> list[dict[str, Any]]:
         return [t.schema() for t in self.tools.values()]
+
+    def normalize(self, call: ToolCall) -> ToolCall:
+        """Drop arguments the tool does not have and empty ones ("none", ""), so that
+        list_documents({"doc_id": "x"}) and list_documents({}) count as the same call."""
+        tool = self.tools.get(call.name)
+        if tool is None or "_raw" in call.arguments:
+            return call
+        args = {k: v for k, v in call.arguments.items() if k in tool.parameters and not _empty(v)}
+        return ToolCall(call.name, args)
+
+    def ordered_sources(self) -> list[SearchResult]:
+        """Sources for the answer step: catalog facts first (authoritative for questions about the
+        collection; small models favour the first sources), then the rest in order of arrival."""
+        return sorted(self.book.results, key=lambda r: r.doc_id != CATALOG_DOC_ID)
 
     def execute(self, call: ToolCall, step: int, automatic: bool = False) -> tuple[ToolResult, ToolCallRecord]:
         t0 = time.perf_counter()
