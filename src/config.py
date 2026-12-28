@@ -67,6 +67,7 @@ class Settings:
     llm_temperature: float  # 0 = deterministic answers (needed for repeatable evaluation)
     llm_num_ctx: int  # context window in tokens; Ollama silently cuts longer prompts
     llm_timeout: float  # seconds to wait for an answer (first call also loads the model)
+    chat_history_turns: int  # previous turns used to rewrite a follow-up question
     log_level: str
 
 
@@ -98,5 +99,6 @@ def get_settings() -> Settings:
         llm_temperature=_float("LLM_TEMPERATURE", 0.0),
         llm_num_ctx=_int("LLM_NUM_CTX", 4096),
         llm_timeout=_float("LLM_TIMEOUT", 120.0),
+        chat_history_turns=_int("CHAT_HISTORY_TURNS", 3),
         log_level=os.getenv("LOG_LEVEL", "INFO"),
     )

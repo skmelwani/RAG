@@ -18,12 +18,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from config import get_settings  # noqa: E402
-from generation.llm import LLMError, OllamaClient  # noqa: E402
-from rag.pipeline import RagPipeline  # noqa: E402
-from retrieval.embedder import Embedder  # noqa: E402
-from retrieval.reranker import CrossEncoderReranker  # noqa: E402
-from retrieval.retriever import MODES, make_retriever  # noqa: E402
-from retrieval.vector_store import VectorStore, make_filter  # noqa: E402
+from generation.llm import LLMError  # noqa: E402
+from rag.factory import EmptyIndexError, build_pipeline  # noqa: E402
+from retrieval.retriever import MODES  # noqa: E402
+from retrieval.vector_store import make_filter  # noqa: E402
 
 
 def one_or_many(values: list[str] | None) -> str | list[str] | None:
@@ -45,39 +43,10 @@ def main() -> None:
     settings = get_settings()
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
 
-    store = VectorStore(
-        settings.chroma_dir, f"chunks_{settings.chunk_size}", settings.embedding_model
-    )
-    if store.count() == 0:
-        sys.exit(f"Collection chunks_{settings.chunk_size} is empty. Run: python scripts/index.py")
-
-    embedder = Embedder(
-        settings.embedding_model,
-        device=settings.embedding_device,
-        query_prefix=settings.query_prefix,
-    )
-    llm = OllamaClient(
-        settings.ollama_url,
-        settings.llm_model,
-        temperature=settings.llm_temperature,
-        num_ctx=settings.llm_num_ctx,
-        timeout=settings.llm_timeout,
-    )
-    mode = args.mode or settings.retrieval_mode
-    reranker = (
-        CrossEncoderReranker(settings.reranker_model, device=settings.embedding_device)
-        if mode == "hybrid_rerank"
-        else None
-    )
-    retriever = make_retriever(
-        mode,
-        embedder,
-        store,
-        candidates=settings.hybrid_candidates,
-        rrf_k=settings.rrf_k,
-        reranker=reranker,
-    )
-    pipeline = RagPipeline(retriever, llm, top_k=settings.top_k, min_score=settings.min_score)
+    try:
+        pipeline = build_pipeline(settings, args.mode)
+    except EmptyIndexError as e:
+        sys.exit(str(e))
 
     where = make_filter(category=one_or_many(args.category), doc_id=one_or_many(args.doc_id))
     try:
